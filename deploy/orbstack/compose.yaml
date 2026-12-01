@@ -1,0 +1,33 @@
+name: flowset-web
+services:
+  web:
+    image: docker.io/library/nginx@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+    entrypoint: [nginx, -g, 'daemon off;']
+    user: '101:101'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:8767:8080'
+    tmpfs:
+      - /tmp
+    volumes:
+      - type: bind
+        source: ../../output/tailnet-pilot/web
+        target: /usr/share/nginx/html
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./nginx.conf
+        target: /etc/nginx/nginx.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: [CMD, wget, '-q', '-O', /dev/null, 'http://127.0.0.1:8080/']
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s

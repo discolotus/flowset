@@ -173,6 +173,7 @@ beforeEach(() => {
   playlistDiscoveryPaths.length = 0;
   localPlaylistImportRequests.length = 0;
   storageValues.clear();
+  vi.spyOn(window, "scrollTo").mockImplementation(() => Promise.resolve());
   Object.defineProperty(window, "localStorage", {
     configurable: true,
     value: testStorage,
@@ -228,6 +229,11 @@ beforeEach(() => {
       missing_track_ids: [],
     });
     if (path.includes("/api/v1/demo/playlists")) return jsonResponse(demoPlaylists);
+    if (path.includes("/api/v1/local-library/catalog")) {
+      const batch = { tracks: [localTrack], local_audio_paths: { [localTrack.id]: "Audio/House/Local Main Track.mp3" } };
+      const end = { tracks: [], local_audio_paths: {}, skipped: 0 };
+      return new Response(`${JSON.stringify(batch)}\n${JSON.stringify(end)}\n`);
+    }
     if (path.includes("/api/v1/local-library/folders")) {
       return jsonResponse({
         root_name: "Music",
@@ -281,12 +287,14 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   storageValues.clear();
 });
 
 async function openFixtureWorkspace(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole("button", { name: "Playlist Builder" }));
+  await user.click(await screen.findByRole("button", { name: "Find & build" }));
+  await user.selectOptions(screen.getByLabelText("Search in"), "sources");
   await screen.findByRole("button", { name: /Demo playlists/ });
   await user.click(screen.getByRole("button", { name: /Demo playlists/ }));
   await screen.findByRole("heading", { name: /1 basis playlist/ }, { timeout: 2_000 });
@@ -328,6 +336,20 @@ function persistedSemanticRun(id: string, query: string, createdAt: string) {
 }
 
 describe("App behavior", () => {
+  it("opens discovery on the full library without importing a source playlist", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Find & build" }));
+    expect(screen.getByLabelText("Search in")).toHaveProperty("value", "library");
+    await screen.findByText("1 track in your local library");
+    expect(screen.queryByRole("button", { name: "Playlist files" })).toBeNull();
+    expect(localPlaylistImportRequests).toEqual([]);
+
+    await user.selectOptions(screen.getByLabelText("Search in"), "sources");
+    expect(screen.getByRole("button", { name: "Playlist files" })).toBeTruthy();
+  });
+
   it("preserves selected playlists and a customized recipe across Builder → Lab → Builder", async () => {
     const user = userEvent.setup();
     render(<App />);
@@ -340,11 +362,11 @@ describe("App behavior", () => {
     await user.type(recipeName, "Customized Audit Recipe");
     await user.selectOptions(histogramBins, "12");
 
-    await user.click(screen.getByRole("button", { name: "Semantic Lab" }));
-    expect(await screen.findByRole("heading", { name: "Explore locally. Promote deliberately." })).not.toBeNull();
+    await user.click(screen.getByRole("button", { name: "Analysis tools" }));
+    expect(await screen.findByRole("heading", { name: "Analysis tools" })).not.toBeNull();
     expect(screen.getAllByText("Local CLAP").length).toBeGreaterThan(0);
 
-    await user.click(screen.getByRole("button", { name: "Playlist Builder" }));
+    await user.click(screen.getByRole("button", { name: "Find & build" }));
     expect(screen.getByLabelText("Combined source summary").textContent).toContain("2 sources");
     expect((screen.getByRole("textbox", { name: "Output name" }) as HTMLInputElement).value).toBe("Customized Audit Recipe");
     await user.click(screen.getByText("Advanced"));
@@ -365,11 +387,12 @@ describe("App behavior", () => {
     }));
     render(<App />);
 
-    await user.click(await screen.findByRole("button", { name: "Semantic Lab" }));
+    await user.click(await screen.findByRole("button", { name: "Analysis tools" }));
     expect(await screen.findByRole("heading", { name: "newer focus", level: 2 })).not.toBeNull();
     await user.selectOptions(screen.getByLabelText("Recent experiment run"), "older-run");
     expect(await screen.findByRole("heading", { name: "older warmth", level: 2 })).not.toBeNull();
     const persistedSourceRuns = storageValues.get(WORKSPACE_STATE_STORAGE_KEY);
+    await user.click(screen.getByRole("button", { name: /^Compare past searches/ }));
     const comparisonSection = screen.getByRole("heading", { name: "Pin two scalar runs" }).closest("section");
     expect(comparisonSection).not.toBeNull();
     await user.selectOptions(screen.getByLabelText("Pinned left run"), "older-run");
@@ -384,7 +407,8 @@ describe("App behavior", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByRole("button", { name: "Playlist Builder" }));
+    await user.click(await screen.findByRole("button", { name: "Find & build" }));
+    await user.selectOptions(screen.getByLabelText("Search in"), "sources");
     const playlistFiles = await screen.findByRole("button", { name: "Playlist files" });
     expect(playlistFiles.getAttribute("aria-pressed")).toBe("false");
     await user.click(playlistFiles);
@@ -419,14 +443,15 @@ describe("App behavior", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByRole("button", { name: "Playlist Builder" }));
+    await user.click(await screen.findByRole("button", { name: "Find & build" }));
+    await user.selectOptions(screen.getByLabelText("Search in"), "sources");
     await user.click(await screen.findByRole("button", { name: "Playlist files" }));
     await user.click(await screen.findByRole("button", { name: /Search.*Music/ }));
     await user.click(await screen.findByRole("button", { name: "Add playlist" }));
     await screen.findByLabelText("Combined source summary");
     await waitFor(() => expect(previewRequests.length).toBeGreaterThan(0));
 
-    await user.click(screen.getByRole("button", { name: "Semantic Lab" }));
+    await user.click(screen.getByRole("button", { name: "Analysis tools" }));
     expect((await screen.findByRole("checkbox", { name: /Local Main Track/ }) as HTMLInputElement).checked).toBe(true);
     await user.type(screen.getByLabelText("Prompt 1"), "focus");
     const previewsBeforeRun = previewRequests.length;
@@ -538,7 +563,8 @@ describe("App behavior", () => {
       return jsonResponse(imported);
     }));
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Playlist Builder" }));
+    await user.click(await screen.findByRole("button", { name: "Find & build" }));
+    await user.selectOptions(screen.getByLabelText("Search in"), "sources");
     await user.click(await screen.findByRole("button", { name: "Playlist files" }));
     await user.click(await screen.findByRole("button", { name: /Search.*Music/ }));
     await user.click(await screen.findByRole("button", { name: "Add playlist" }));

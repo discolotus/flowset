@@ -19,17 +19,26 @@ import type { SemanticBackendCapabilities, Track } from "../lib/types";
 
 const ALL_SCOPES: SemanticRecipeScope[] = ["distribution", "split", "subgroup", "sort"];
 const representationKey = (representation: { layer: string; pooling: string; segment: string }) => JSON.stringify(representation);
+const segmentLabel = (backend: string, segment: string) => backend === "local-mert" && segment === "whole_track" ? "first 30 seconds" : segment.replaceAll("_", " ");
+const modelUse: Record<string, string> = {
+  "local-muq-mulan": "Start here when you can describe the music. You can also compare tracks by sound.",
+  "local-clap": "Try a second opinion on a description or reference track.",
+  "local-mert": "Start with an example track to find others that sound related.",
+};
 
-export function SemanticLab({ tracks, audioPaths, runs, onRunsChange, onPromote }: {
+export function SemanticLab({ tracks, audioPaths, runs, onRunsChange, onPromote, hasDraft = true, onOpenDiscovery }: {
   tracks: readonly Track[];
   audioPaths: Record<string, string>;
   runs: readonly SemanticExperimentRunV1[];
   onRunsChange: (runs: readonly SemanticExperimentRunV1[]) => void;
+  hasDraft?: boolean;
+  onOpenDiscovery?: () => void;
   onPromote: (promotion: SemanticPromotion, scoresByTrack: ReadonlyMap<string, Track["semantic_scores"]>) => boolean;
 }) {
   const authorizedTracks = useMemo(() => tracks.filter(({ id }) => Boolean(audioPaths[id])), [audioPaths, tracks]);
   const authorizedIdSignature = JSON.stringify(authorizedTracks.map(({ id }) => id));
   const authorizedIds = useMemo(() => JSON.parse(authorizedIdSignature) as string[], [authorizedIdSignature]);
+  const [tool, setTool] = useState<"descriptions" | "similarity" | "groups" | "runs">("descriptions");
   const [backends, setBackends] = useState<SemanticBackendCapabilities[]>([]);
   const [backendId, setBackendId] = useState("");
   const [promptRows, setPromptRows] = useState<readonly SemanticPromptRow[]>([{ id: "prompt-initial", value: "" }]);
@@ -37,6 +46,8 @@ export function SemanticLab({ tracks, audioPaths, runs, onRunsChange, onPromote 
   const [referenceTrackId, setReferenceTrackId] = useState("");
   const [referenceRepresentationKey, setReferenceRepresentationKey] = useState("");
   const [trackFilter, setTrackFilter] = useState("");
+  const [trackPage, setTrackPage] = useState(0);
+  useEffect(() => setTrackPage(0), [authorizedIdSignature, trackFilter]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [activeRunId, setActiveRunId] = useState(runs[0]?.id ?? "");
   const [selectedScoreKey, setSelectedScoreKey] = useState("");
@@ -45,7 +56,7 @@ export function SemanticLab({ tracks, audioPaths, runs, onRunsChange, onPromote 
   const [sortDirection, setSortDirection] = useState<"descending" | "ascending">("descending");
   const [scopes, setScopes] = useState<Record<SemanticRecipeScope, boolean>>({ distribution: true, split: false, subgroup: false, sort: false });
   const [status, setStatus] = useState("Checking local semantic backends…");
-  const [referenceStatus, setReferenceStatus] = useState("Checking MERT reference capabilities…");
+  const [referenceStatus, setReferenceStatus] = useState("Checking which local models can compare tracks…");
   const [resultPage, setResultPage] = useState(0);
   useEffect(() => setResultPage(0), [activeRunId, sortDirection]);
   const searchRevision = useRef(0);
@@ -63,7 +74,8 @@ export function SemanticLab({ tracks, audioPaths, runs, onRunsChange, onPromote 
       setBackends(items);
       const first = items.find((item) => item.available && item.capabilities.includes("text_similarity"))
         ?? items.find((item) => item.capabilities.includes("text_similarity"));
-      const firstReference = items.find((item) => item.available && item.capabilities.includes("reference_similarity"))
+      const firstReference = items.find((item) => item.id === "local-mert" && item.available && item.capabilities.includes("reference_similarity"))
+        ?? items.find((item) => item.available && item.capabilities.includes("reference_similarity"))
         ?? items.find((item) => item.capabilities.includes("reference_similarity"));
       if (first) setBackendId(first.id);
       if (firstReference) setReferenceBackendId(firstReference.id);
@@ -77,16 +89,17 @@ export function SemanticLab({ tracks, audioPaths, runs, onRunsChange, onPromote 
       );
     }).catch(() => {
       setStatus("Local semantic backends unavailable. Check the local API setup.");
-      setReferenceStatus("MERT reference capabilities unavailable. Check the local API setup.");
+      setReferenceStatus("Track comparison is unavailable. Check the local API setup.");
     });
   }, []);
 
   useEffect(() => {
     setSelectedIds((current) => {
-      const retained = [...current].filter((id) => authorizedIds.includes(id));
-      return new Set(retained.length ? retained : authorizedIds);
+      const available = new Set(authorizedIds);
+      const retained = [...current].filter((id) => available.has(id));
+      return new Set(retained.length ? retained : authorizedIds.slice(0, hasDraft ? undefined : 20));
     });
-  }, [authorizedIds]);
+  }, [authorizedIds, hasDraft]);
 
   useEffect(() => {
     const selected = authorizedTracks.filter(({ id }) => selectedIds.has(id));
@@ -251,7 +264,7 @@ export function SemanticLab({ tracks, audioPaths, runs, onRunsChange, onPromote 
   }
 
   function promote() {
-    if (!activeRun || !activeScoreKey || staleSource || !hasPromotableScores || !Object.values(scopes).some(Boolean)) return;
+    if (!hasDraft || !activeRun || !activeScoreKey || staleSource || !hasPromotableScores || !Object.values(scopes).some(Boolean)) return;
     const byTrack = new Map(activeRun.results.map((result) => {
       const derivedScore = selectedContrast?.scoresByTrack.get(result.trackId);
       return [result.trackId, derivedScore ? [derivedScore] : result.scores.filter(({ key }) => key === activeScoreKey)];
@@ -262,20 +275,19 @@ export function SemanticLab({ tracks, audioPaths, runs, onRunsChange, onPromote 
 
   return <div className="grid gap-8">
     <section>
-      <p className="eyebrow">Semantic Lab</p>
-      <h1 className="mt-3 font-display text-4xl font-semibold">Explore locally. Promote deliberately.</h1>
-      <p className="mt-3 max-w-3xl text-sm text-mist/65">Experiments use only authorized local tracks and cannot change the playlist recipe until you promote a score. Recent scalar runs are bounded and saved locally; audio paths and embeddings are never included.</p>
-    </section>
-
-    <section aria-labelledby="backend-heading">
-      <h2 id="backend-heading" className="font-display text-xl font-semibold">Backend capabilities</h2>
-      <div className="mt-3 grid gap-3 md:grid-cols-3">{backends.map((item) => <article key={item.id} className="rounded-lg border border-line p-4">
-        <div className="flex justify-between gap-2"><strong>{item.display_name}</strong><span>{item.available ? "Available" : "Unavailable"}</span></div>
-        <p className="mt-1 text-xs text-mist/60">{item.model} · up to {item.max_tracks} tracks × {item.max_labels} prompts</p>
-        <p className="mt-2 text-xs">{item.capabilities.map((capability) => capability.replaceAll("_", " ")).join(" · ")}</p>
-        {item.detail && <p className="mt-2 text-xs text-mist/60">{item.detail}</p>}
-        {item.license_note && <p className="mt-2 text-[10px] text-amber-200">{item.license_note}</p>}
-      </article>)}</div>
+      <h1 className="font-display text-3xl font-semibold sm:text-4xl">Analysis tools</h1>
+      <p className="mt-3 max-w-3xl text-sm text-mist/70">Choose what you want to learn about your tracks. Each tool listens to local audio and explains its results.</p>
+      <div className="mt-4 grid gap-2 sm:grid-cols-2" role="group" aria-label="Analysis tool">
+        {([
+          ["descriptions", "Compare descriptions", "Score the same tracks against different descriptions. Needs local audio and at least one description."],
+          ["similarity", "Compare with a track", "Hear which songs sound closest to a reference. Needs a reference and local candidate tracks."],
+          ["groups", "Explore sound groups", "Find clusters of related tracks. Needs a small selection of local audio."],
+          ["runs", "Compare past searches", "See where two completed searches agree or disagree. Reuses saved scores."],
+        ] as const).map(([id, title, guidance]) => <button key={id} type="button" aria-pressed={tool === id} onClick={() => setTool(id)} className={`rounded-lg border p-3 text-left ${tool === id ? "border-acid/70 bg-acid/10" : "border-line"}`}>
+          <strong className="block">{title}</strong><span className="mt-1 block text-sm text-mist/70">{guidance}</span>
+        </button>)}
+      </div>
+      {onOpenDiscovery && <button type="button" className="secondary-button mt-4" onClick={onOpenDiscovery}>Search the whole library</button>}
     </section>
 
     {semanticSetupAvailable && <section className="rounded-lg border border-amber-300/30 bg-amber-200/[0.035] p-5" aria-labelledby="semantic-setup-heading">
@@ -290,8 +302,23 @@ export function SemanticLab({ tracks, audioPaths, runs, onRunsChange, onPromote 
       {setupStatus && <p role="status" className="mt-3 text-xs text-mist/60">{setupStatus}</p>}
     </section>}
 
-    <section className="rounded-lg border border-line p-5" aria-labelledby="experiment-heading">
-      <h2 id="experiment-heading" className="font-display text-xl font-semibold">Text-ranking experiment</h2>
+    {tool !== "runs" && <section className="rounded-lg border border-line px-4 pb-4" aria-label="Track selection">
+      <fieldset className="mt-4"><legend>Tracks to analyze ({selectedTracks.length})</legend>
+        <div className="mt-2 flex flex-wrap items-end gap-2">
+          <label className="control-field"><span>Find tracks</span><input type="search" value={trackFilter} onChange={(event) => setTrackFilter(event.target.value)} placeholder="Title, artist, or album" /></label>
+          <button type="button" className="secondary-button" disabled={busy || !matchingTracks.length} onClick={() => setSelectedIds(new Set(matchingTracks.map(({ id }) => id)))}>Select all matches</button>
+          <button type="button" className="secondary-button" disabled={busy || !matchingTracks.length} onClick={() => setSelectedIds(new Set(matchingTracks.slice(0, backend?.max_tracks ?? 100).map(({ id }) => id)))}>Select up to {backend?.max_tracks ?? 100} matches</button>
+          <button type="button" className="secondary-button" disabled={busy || !selectedIds.size} onClick={() => setSelectedIds(new Set())}>Clear track selection</button>
+        </div>
+        <p className="mt-2 text-xs text-mist/60">{matchingTracks.length} matching tracks · {selectedTracks.length} selected across all filters. Selecting matches replaces the current selection.</p>
+        <ResultPages page={trackPage} total={matchingTracks.length} onChange={setTrackPage} label="Track selection pages" />
+        <div className="mt-2 grid max-h-80 gap-2 overflow-y-auto sm:grid-cols-2">{matchingTracks.slice(trackPage * 50, (trackPage + 1) * 50).map((track) => <label key={track.id} className="rounded border border-line p-2"><input type="checkbox" checked={selectedIds.has(track.id)} onChange={(event) => setSelectedIds((current) => { const next = new Set(current); event.target.checked ? next.add(track.id) : next.delete(track.id); return next; })} /> {track.name} · {track.artist}</label>)}</div>
+      </fieldset>
+      {authorizedTracks.length === 0 && <p role="alert" className="mt-3 text-amber-200">Once local audio is available, choose tracks to analyze here.</p>}
+    </section>}
+
+    <section hidden={tool !== "descriptions"} className="rounded-lg border border-line p-5" aria-labelledby="experiment-heading">
+      <h2 id="experiment-heading" className="font-display text-xl font-semibold">Compare music descriptions</h2>
       <div className="mt-4 grid gap-4">
         <label>Backend<select aria-label="Lab backend" className="mt-1 w-full rounded border border-line bg-ink p-2" value={backendId} onChange={(event) => setBackendId(event.target.value)}>{backends.filter((item) => item.capabilities.includes("text_similarity")).map((item) => <option key={item.id} value={item.id}>{item.display_name}{item.available ? "" : " (unavailable)"}</option>)}</select></label>
       </div>
@@ -302,50 +329,37 @@ export function SemanticLab({ tracks, audioPaths, runs, onRunsChange, onPromote 
         onChange={setPromptRows}
         onUseExamples={() => setPromptRows(SEMANTIC_PROMPT_EXAMPLES.slice(0, backend?.max_labels ?? 1).map((value, index) => ({ id: `example-${index}`, value })))}
       />
-      <fieldset className="mt-4"><legend>Authorized track subset ({selectedTracks.length})</legend>
-        <div className="mt-2 flex flex-wrap items-end gap-2">
-          <label className="control-field"><span>Find tracks</span><input type="search" value={trackFilter} onChange={(event) => setTrackFilter(event.target.value)} placeholder="Title, artist, or album" /></label>
-          <button type="button" className="secondary-button" disabled={busy || !matchingTracks.length} onClick={() => setSelectedIds(new Set(matchingTracks.map(({ id }) => id)))}>Select all matches</button>
-          <button type="button" className="secondary-button" disabled={busy || !matchingTracks.length} onClick={() => setSelectedIds(new Set(matchingTracks.slice(0, backend?.max_tracks ?? 100).map(({ id }) => id)))}>Select up to {backend?.max_tracks ?? 100} matches</button>
-          <button type="button" className="secondary-button" disabled={busy || !selectedIds.size} onClick={() => setSelectedIds(new Set())}>Clear track selection</button>
-        </div>
-        <p className="mt-2 text-xs text-mist/60">{matchingTracks.length} matching tracks · {selectedTracks.length} selected across all filters. Selecting matches replaces the subset; source playlists stay unchanged.</p>
-        <div className="mt-2 grid max-h-80 gap-2 overflow-y-auto sm:grid-cols-2">{matchingTracks.map((track) => <label key={track.id} className="rounded border border-line p-2"><input type="checkbox" checked={selectedIds.has(track.id)} onChange={(event) => setSelectedIds((current) => { const next = new Set(current); event.target.checked ? next.add(track.id) : next.delete(track.id); return next; })} /> {track.name} · {track.artist}</label>)}</div>
-      </fieldset>
-      {authorizedTracks.length === 0 && <p role="alert" className="mt-3 text-amber-200">Import and select local tracks with authorized audio paths in Playlist Builder first.</p>}
       {oversized && <p role="note" className="mt-3 text-mist/65">All selected tracks will be searched in small sequential batches.</p>}
       <button type="button" className="primary-button mt-4" disabled={busy || !backend?.available || Boolean(promptValidation.error) || !selectedTracks.length} onClick={runExperiment}>{busy ? "Running…" : "Run prompt matrix"}</button>
       {busy && <button type="button" className="secondary-button ml-3" onClick={() => { searchRevision.current += 1; setBusy(false); setStatus("Search stopped. The current batch may finish caching."); setReferenceStatus("Search stopped. The current batch may finish caching."); }}>Stop search</button>}
       <p role="status" className="mt-3 text-xs text-mist/60">{status}</p>
     </section>
 
-    <section className="rounded-lg border border-line p-5" aria-labelledby="reference-heading">
-      <p className="eyebrow">MERT</p>
-      <h2 id="reference-heading" className="mt-2 font-display text-xl font-semibold">Reference-track neighbor explorer</h2>
-      <p className="mt-2 max-w-3xl text-sm text-mist/65">Choose a track by its musical metadata, audition it locally, and inspect its closest neighbors before deciding whether to promote the similarity score.</p>
+    <section hidden={tool !== "similarity"} className="rounded-lg border border-line p-5" aria-labelledby="reference-heading">
+      <h2 id="reference-heading" className="mt-2 font-display text-xl font-semibold">Find tracks like a reference</h2>
+      <p className="mt-2 max-w-3xl text-sm text-mist/65">Pick a reference and listen to its closest matches. A similarity score describes sound. Audition adjacent tracks to judge a transition.</p>
       <label className="mt-4 block">Reference backend
         <select aria-label="Reference backend" className="mt-1 w-full rounded border border-line bg-ink p-2" value={referenceBackendId} onChange={(event) => setReferenceBackendId(event.target.value)}>
           {backends.filter((item) => item.capabilities.includes("reference_similarity")).map((item) => <option key={item.id} value={item.id}>{item.display_name}{item.available ? "" : " (unavailable)"}</option>)}
         </select>
       </label>
       <div className="mt-4"><ReferenceTrackPicker tracks={selectedTracks} audioPaths={audioPaths} value={referenceTrackId} onChange={setReferenceTrackId} /></div>
-      {selectedReferenceRepresentation ? <div className="mt-4 rounded border border-line bg-black/10 p-3 text-xs" aria-label="MERT representation identity">
-        <label className="font-semibold">Representation<select aria-label="MERT representation" className="mt-1 w-full rounded border border-line bg-ink p-2" value={representationKey(selectedReferenceRepresentation)} onChange={(event) => setReferenceRepresentationKey(event.target.value)}>{referenceRepresentations.map((item) => <option key={representationKey(item)} value={representationKey(item)}>{item.layer} · {item.pooling} pooling · {item.segment.replaceAll("_", " ")}</option>)}</select></label>
-        <p className="mt-2 text-mist/65">{referenceBackend?.model} · only backend-advertised representations are selectable and each result records the exact choice.</p>
-      </div> : <p className="mt-4 text-xs text-amber-200">This backend does not advertise a supported representation and cannot run the reference explorer safely.</p>}
+      {selectedReferenceRepresentation ? <div className="mt-4 rounded border border-line bg-black/10 p-3 text-xs">
+        <label className="font-semibold">Audio segment<select aria-label="Audio representation" className="mt-1 w-full rounded border border-line bg-ink p-2" value={representationKey(selectedReferenceRepresentation)} onChange={(event) => setReferenceRepresentationKey(event.target.value)}>{referenceRepresentations.map((item) => <option key={representationKey(item)} value={representationKey(item)}>{segmentLabel(referenceBackendId, item.segment)}</option>)}</select></label>
+      </div> : <p className="mt-4 text-xs text-amber-200">Track comparison needs an available local model with audio embeddings.</p>}
       {referenceOversized && <p role="note" className="mt-3 text-mist/65">All selected tracks will be searched in small batches using the same reference.</p>}
       <button type="button" className="primary-button mt-4" disabled={busy || !referenceBackend?.available || !selectedReferenceRepresentation || !referenceTrackId || !selectedTracks.length} onClick={runReferenceExperiment}>{busy ? "Running…" : "Inspect nearest neighbors"}</button>
       <p role="status" className="mt-3 text-xs text-mist/60">{referenceStatus}</p>
     </section>
 
-    <SemanticEmbeddingExplorer tracks={selectedTracks} audioPaths={audioPaths} backends={backends} />
+    {tool === "groups" && <SemanticEmbeddingExplorer tracks={selectedTracks} audioPaths={audioPaths} backends={backends} />}
 
-    {activeRun && <section aria-labelledby="results-heading">
+    {activeRun && <section hidden={tool === "groups" || tool === "runs"} aria-labelledby="results-heading">
       <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="eyebrow">Recent run</p><h2 id="results-heading" className="font-display text-xl font-semibold">{activeRun.kind === "reference-ranking" ? activeRun.query : activeRun.prompts.join(" · ")}</h2><p className="text-xs text-mist/60">{activeRun.backend.display_name} · revision {activeRun.backend.model} · {activeRun.status} · {activeRun.durationMs} ms</p><p className="mt-1 font-mono text-[10px] text-mist/45">{availableCellCount}/{totalCellCount} score cells available · {totalCellCount - availableCellCount} missing · {activeRun.trackSetFingerprint}</p></div>
       <label>Recent runs<select aria-label="Recent experiment run" value={activeRun.id} onChange={(event) => { setActiveRunId(event.target.value); setSelectedScoreKey(""); setPositiveScoreKey(""); setNegativeScoreKey(""); }}>{runs.map((run) => <option key={run.id} value={run.id}>{run.query}{run.prompts.length > 1 ? ` +${run.prompts.length - 1}` : ""} · {run.createdAt}</option>)}</select></label></div>
       {activeRun.kind === "reference-ranking" && <ResultPages page={resultPage} total={resultRows.length} onChange={setResultPage} label="Neighbor pages" />}
-      {activeRun.kind === "reference-ranking" ? <table className="mt-4 w-full text-left text-sm"><caption className="sr-only">Nearest-neighbor results</caption><thead><tr><th>Neighbor</th><th>Track</th><th>Status</th><th>Model provenance</th><th><button type="button" onClick={() => setSortDirection((current) => current === "descending" ? "ascending" : "descending")}>Similarity {sortDirection === "descending" ? "↓" : "↑"}</button></th><th>Preview</th></tr></thead>
-      <tbody>{resultRows.slice(resultPage * 50, (resultPage + 1) * 50).map(({ result, track, score, neighborRank }) => <tr key={result.trackId} className="border-t border-line"><td>{result.trackId === activeRun.referenceTrackId ? "Reference" : neighborRank == null ? "—" : `#${neighborRank}`}</td><td className="py-3"><strong>{track?.name ?? result.trackId}</strong><br/><span className="text-xs text-mist/60">{track ? `${track.artist} · ${track.album}` : "Metadata unavailable"}</span></td><td>{result.status}{result.error ? ` · ${result.error}` : ""}</td><td>{activeRun.backend.id}<br/><span className="text-xs">{activeRun.backend.model}</span>{activeRun.representation && <span className="block text-xs">{activeRun.representation.layer} · {activeRun.representation.pooling} · {activeRun.representation.segment.replaceAll("_", " ")}</span>}</td><td>{score == null ? "—" : score.toFixed(4)}</td><td>{audioPaths[result.trackId] ? <audio aria-label={`Preview ${track?.name ?? result.trackId}`} controls preload="none" src={localAudioPreviewUrl(audioPaths[result.trackId])} /> : "Unavailable"}</td></tr>)}</tbody></table> : <SemanticScoreMatrix
+      {activeRun.kind === "reference-ranking" ? <div className="mt-4 min-w-0 overflow-x-auto"><table className="w-full text-left text-sm"><caption className="sr-only">Nearest-neighbor results</caption><thead><tr><th>Neighbor</th><th>Track</th><th>Status</th><th>Model provenance</th><th><button type="button" onClick={() => setSortDirection((current) => current === "descending" ? "ascending" : "descending")}>Similarity {sortDirection === "descending" ? "↓" : "↑"}</button></th><th>Preview</th></tr></thead>
+      <tbody>{resultRows.slice(resultPage * 50, (resultPage + 1) * 50).map(({ result, track, score, neighborRank }) => <tr key={result.trackId} className="border-t border-line"><td>{result.trackId === activeRun.referenceTrackId ? "Reference" : neighborRank == null ? "—" : `#${neighborRank}`}</td><td className="py-3"><strong>{track?.name ?? result.trackId}</strong><br/><span className="text-xs text-mist/60">{track ? `${track.artist} · ${track.album}` : "Metadata unavailable"}</span></td><td>{result.status}{result.error ? ` · ${result.error}` : ""}</td><td>{activeRun.backend.id}<br/><span className="text-xs">{activeRun.backend.model}</span>{activeRun.representation && <span className="block text-xs">{activeRun.representation.layer} · {activeRun.representation.pooling} · {activeRun.representation.segment.replaceAll("_", " ")}</span>}</td><td>{score == null ? "—" : score.toFixed(4)}</td><td>{audioPaths[result.trackId] ? <audio aria-label={`Preview ${track?.name ?? result.trackId}`} controls preload="none" src={localAudioPreviewUrl(audioPaths[result.trackId])} /> : "Unavailable"}</td></tr>)}</tbody></table></div> : <SemanticScoreMatrix
         run={activeRun}
         selectedScoreKey={activeScoreKey}
         sortDirection={sortDirection}
@@ -370,9 +384,19 @@ export function SemanticLab({ tracks, audioPaths, runs, onRunsChange, onPromote 
       <SemanticPromptDiagnostics label={selectedScoreLabel} values={selectedScoreValues} derivedFormula={selectedContrast?.formula} />
       <div className="mt-5 rounded-xl border border-acid/20 bg-acid/[0.035] p-4" aria-label="Score promotion action bar"><fieldset><legend>Promote selected score to recipe</legend><p className="mt-1 text-xs text-mist/55">Only <strong>{selectedScoreLabel}</strong> will be merged into track data.{selectedContrast ? " This is a Flowset-derived contrast, not direct model output." : ""}</p><div className="mt-3 flex flex-wrap gap-4">{ALL_SCOPES.map((scope) => <label key={scope} className="capitalize"><input type="checkbox" checked={scopes[scope]} onChange={(event) => setScopes((current) => ({ ...current, [scope]: event.target.checked }))} /> {scope === "sort" ? "ordering / sort" : scope}</label>)}</div></fieldset>
       {staleSource && <p role="alert" className="mt-3 text-amber-200">The selected source set changed after this experiment. Run it again before promotion.</p>}
+      {!hasDraft && <p className="mt-3 text-sm text-mist/70">Create a playlist draft in Find &amp; build to apply these scores to a recipe.</p>}
       {!hasPromotableScores && <p role="alert" className="mt-3 text-amber-200">The selected score produced no usable values to promote.</p>}
-      <button type="button" className="primary-button mt-3" onClick={promote} disabled={staleSource || !hasPromotableScores || !Object.values(scopes).some(Boolean)}>Promote selected score to recipe</button></div>
+      <button type="button" className="primary-button mt-3" onClick={promote} disabled={!hasDraft || staleSource || !hasPromotableScores || !Object.values(scopes).some(Boolean)}>Promote selected score to recipe</button></div>
     </section>}
-    <SemanticRunComparison runs={runs} audioPaths={audioPaths} onPromote={onPromote} />
+    {tool === "runs" && <SemanticRunComparison runs={runs} audioPaths={audioPaths} onPromote={onPromote} />}
+    <details className="rounded-lg border border-line px-4 py-3 text-sm text-mist/70">
+      <summary className="cursor-pointer">Model setup and technical details</summary>
+      <ul className="mt-3 grid gap-2">{backends.map((item) => <li key={item.id}>
+        <strong>{item.display_name}</strong> · {item.available ? "Ready" : item.detail || "Setup needed"}
+        {modelUse[item.id] && <p>{modelUse[item.id]}</p>}
+        {item.available && <p>{item.model}</p>}
+        {item.license_note && <p>{item.license_note}</p>}
+      </li>)}</ul>
+    </details>
   </div>;
 }

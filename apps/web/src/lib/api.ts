@@ -148,6 +148,38 @@ export function browseLocalLibrary(path = ""): Promise<LocalLibraryBrowseRespons
   return request<LocalLibraryBrowseResponse>(`/api/v1/local-library/folders?${query}`);
 }
 
+export async function readLocalCatalog(signal: AbortSignal, onProgress: (count: number) => void) {
+  const response = await fetch(`${API_BASE_URL}/api/v1/local-library/catalog`, { signal });
+  if (!response.ok || !response.body) {
+    throw new Error(response.status === 503 ? "Choose a local music folder in Library." : "Could not read the music library.");
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  const tracks: Track[] = [];
+  const audioPaths: Record<string, string> = {};
+  let buffer = "";
+  let skipped: number | undefined;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += value;
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        const batch: { tracks: Track[]; local_audio_paths: Record<string, string>; skipped?: number } = JSON.parse(line);
+        tracks.push(...batch.tracks);
+        Object.assign(audioPaths, batch.local_audio_paths);
+        skipped = batch.skipped;
+      }
+      if (lines.length) onProgress(tracks.length);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (skipped === undefined || buffer) throw new Error("Library reading ended early. Try again.");
+  return { tracks, audioPaths, skipped };
+}
+
 export function discoverLocalPlaylists(path = ""): Promise<LocalPlaylistDiscoveryResponse> {
   const query = new URLSearchParams({ path });
   return request<LocalPlaylistDiscoveryResponse>(`/api/v1/local-library/playlists?${query}`);

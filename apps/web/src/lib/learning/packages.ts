@@ -26,7 +26,7 @@ export const learningPackages: LearningPackage[] = [
       feature("Fusion and encoder variants", "Model construction selects fusion, audio encoder, text encoder, and device.", "Upstream only"),
       feature("Zero-shot labels and retrieval", "Rank candidate descriptions or tracks without training a new classifier."),
       feature("Training and evaluation", "The repository includes training scripts, evaluation, and checkpoint recipes.", "Upstream only"),
-      feature("Compare, contrast, map, cluster", "Semantic Lab adds matrices, prompt contrasts, PCA, clusters, neighbors, and explicit recipe promotion.", "Flowset workflow"),
+      feature("Compare, contrast, map, cluster", "Analysis tools adds score matrices, prompt contrasts, sound groups, and explicit recipe promotion.", "Flowset workflow"),
     ],
     links: [
       {label:"Official README",url:"https://github.com/LAION-AI/CLAP"},
@@ -35,12 +35,12 @@ export const learningPackages: LearningPackage[] = [
       {label:"Checkpoint collection",url:"https://huggingface.co/lukewys/laion_clap"},
       {label:"Code license (CC0)",url:"https://github.com/LAION-AI/CLAP/blob/main/LICENSE"},
     ],
-    exercise:["Select a small local source pool in Playlist Builder.","Open Semantic Lab, choose Local CLAP, and compare “warm piano” with “driving percussion”.", "Run the experiment, audition the strongest and weakest matches, then inspect the score matrix. Promote only after listening."],
+    exercise:["Open Analysis tools and choose a small set of local tracks.","Under Compare descriptions, choose Local CLAP and enter “warm piano” and “driving percussion”.", "Run the experiment, audition the strongest and weakest matches, then inspect the score matrix."],
   },
   {
     id:"muq", name:"MuQ / MuQ-MuLan", subtitle:"A music specialist with a language bridge", version:"muq 0.1.0 · MuQ-MuLan-large",
     question:"Which music fits this musical idea?",
-    explanation:"MuQ learns music representations by predicting discrete targets produced by Mel residual vector quantization. MuQ-MuLan adds contrastive music/text alignment, including English and Chinese prompts. Flowset uses MuQ-MuLan for text search; the standalone MuQ encoder is a different model in the same package.",
+    explanation:"MuQ learns music representations by predicting discrete targets produced by Mel residual vector quantization. MuQ-MuLan uses a MuQ audio encoder and aligns music with text, including English and Chinese prompts. Flowset uses the combined model for both text search and song similarity. Standalone MuQ is available in the upstream package.",
     pipeline:["Audio → MuQ music representation", "Text → language representation", "MuLan alignment → shared music/text vectors"],
     input:"Both models require 24 kHz audio. Flowset loads mono audio and analyzes the first 30 seconds for MuQ-MuLan.",
     output:"MuQ: frame/layer representations. MuQ-MuLan: audio and text vectors plus a similarity matrix.",
@@ -65,7 +65,7 @@ export const learningPackages: LearningPackage[] = [
       {label:"Code license (MIT)",url:"https://github.com/tencent-ailab/MuQ/blob/main/LICENSE"},
       {label:"Weights license (CC BY-NC 4.0)",url:"https://github.com/tencent-ailab/MuQ/blob/main/LICENSE_weights"},
     ],
-    exercise:["Use the same selected tracks and prompts as your CLAP run.","Choose Local MuQ-MuLan in Semantic Lab and run the comparison.","Compare rank overlap and audition disagreements. Try an English and a Chinese description of the same musical idea."],
+    exercise:["Use the same selected tracks and prompts as your CLAP run.","Choose Local MuQ-MuLan under Compare descriptions in Analysis tools and run the comparison.","Compare rank overlap and audition disagreements. Try an English and a Chinese description of the same musical idea."],
   },
   {
     id:"mert", name:"MERT", subtitle:"Explore musical resemblance", version:"MERT-v1-95M · Transformers runtime",
@@ -93,7 +93,7 @@ export const learningPackages: LearningPackage[] = [
       {label:"Code license",url:"https://github.com/yizhilll/MERT/blob/main/LICENSE"},
       {label:"Weights license (CC BY-NC 4.0)",url:"https://huggingface.co/m-a-p/MERT-v1-95M/blob/main/README.md"},
     ],
-    exercise:["Choose a few tracks you know well and open the reference-track neighbor explorer in Semantic Lab.","Search for a reference by title or artist, audition it, then inspect nearest neighbors.","Use a small embedding batch to explore clusters. Compare its neighbors with actual tempo and key before building transitions."],
+    exercise:["Open Compare with a track in Analysis tools and select a few songs you know well.","Choose Local MERT, pick a reference, then listen to its closest matches.","Use Explore sound groups to view clusters. Check tempo and key before building transitions."],
   },
   {
     id:"essentia", name:"Essentia", subtitle:"Measure the sound; estimate its mood", version:"essentia-tensorflow 2.1b6.dev1389",
@@ -120,7 +120,7 @@ export const learningPackages: LearningPackage[] = [
       {label:"MusicExtractor output reference",url:"https://essentia.upf.edu/streaming_extractor_music.html"},
       {label:"Licensing",url:"https://essentia.upf.edu/licensing_information.html"},
     ],
-    exercise:["Select a small local playlist in Playlist Builder and open Analysis & advanced controls.","Select Essentia, then Analyze selected tracks. Existing matching caches can be reused.","Inspect the values here, then try Energy journey or Mood crates. Inspect complete track membership before exporting."],
+    exercise:["Open Find & build, set Search in to Selected sources, and choose a small local playlist.","Open Analysis & advanced controls, select Essentia, then analyze the selected tracks.","Inspect the values here, then try an energy journey or mood crates."],
   },
 ];
 

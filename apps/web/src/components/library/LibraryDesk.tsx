@@ -63,6 +63,8 @@ export function LibraryDesk({
   visible,
   onDraft,
   onTools,
+  onFindSimilar,
+  onLoadedTracksChange,
 }: {
   visible: boolean;
   onDraft: (
@@ -71,11 +73,16 @@ export function LibraryDesk({
     name: string,
   ) => void;
   onTools: () => void;
+  onFindSimilar?: (track: Track) => void;
+  onLoadedTracksChange?: (tracks: Track[]) => void;
 }) {
   const [root, setRoot] = useState<LocalLibraryBrowseResponse | null>(null);
   const [imports, setImports] = useState<
     Record<string, LocalPlaylistImportResponse>
   >({});
+  useEffect(() => {
+    onLoadedTracksChange?.(Object.values(imports).flatMap(({ playlist }) => playlist.tracks));
+  }, [imports, onLoadedTracksChange]);
   const [folderSelection, setFolderSelection] = useState(new Set<string>());
   const [current, setCurrent] = useState<string | null>(null);
   const [location, setLocation] = useState<LocalLibraryBrowseResponse | null>(
@@ -872,6 +879,11 @@ export function LibraryDesk({
           </button>
           <span>{selection.length} selected</span>
           <div className="desk-selection-end">
+            {onFindSimilar && previewTrack && previewPath && (
+              <button type="button" aria-label={`Find similar to ${previewTrack.name}`} onClick={() => onFindSimilar(previewTrack)}>
+                Find similar
+              </button>
+            )}
             <button
               disabled={resultLoading || !selection.length}
               onClick={draft}
@@ -1112,7 +1124,8 @@ export function LibraryDesk({
                       onClick={() => void audition(t)}
                     >
                       <span>{t.name}</span>
-                      <small>{t.album}</small>
+                      <small className="desk-track-album">{t.album}</small>
+                      <small className="desk-track-artist">{t.artist}</small>
                     </button>
                   </td>
                   <td>{t.artist}</td>

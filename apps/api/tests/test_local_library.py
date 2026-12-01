@@ -1,8 +1,11 @@
+import json
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 
 import playlist_optimizer.local_library as local_library_module
+from playlist_optimizer.library_measurements import open_library_analysis
 from playlist_optimizer.local_library import (
     SUPPORTED_AUDIO_EXTENSIONS,
     LocalLibraryBrowser,
@@ -10,8 +13,14 @@ from playlist_optimizer.local_library import (
     LocalTrackMetadata,
     read_local_track_metadata,
     resolve_local_audio_file,
+    stream_local_catalog,
 )
-from playlist_optimizer.models import LocalPlaylistImportRequest
+from playlist_optimizer.models import (
+    AudioFeatureProvenance,
+    AudioFeatures,
+    LocalPlaylistImportRequest,
+)
+from playlist_optimizer.semantic_embedding_cache import semantic_library_id
 
 
 def _metadata(path: Path) -> LocalTrackMetadata:
@@ -21,6 +30,69 @@ def _metadata(path: Path) -> LocalTrackMetadata:
         album=path.parent.name,
         duration_ms=180_000,
     )
+
+
+def test_catalog_streams_all_folders_without_a_playlist_and_keeps_track_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    music = tmp_path / "music"
+    folder = music / "ordinary-folder"
+    folder.mkdir(parents=True)
+    for index in range(101):
+        (folder / f"Track {index:03}.mp3").touch()
+    (music / "Loose.flac").touch()
+    (music / "notes.txt").touch()
+    (music / ".hidden.mp3").touch()
+    outside = tmp_path / "Unshared.mp3"
+    outside.touch()
+    (music / "Link.mp3").symlink_to(outside)
+    monkeypatch.setattr(local_library_module, "read_local_track_metadata", _metadata)
+
+    batches = [json.loads(line) for line in stream_local_catalog(music)]
+    assert [len(batch["tracks"]) for batch in batches] == [100, 2]
+    assert batches[-1]["skipped"] == 0
+    paths = {key: value for batch in batches for key, value in batch["local_audio_paths"].items()}
+    assert "Loose.flac" in paths.values()
+    imported = LocalPlaylistImporter(music_root=music).import_playlist(
+        LocalPlaylistImportRequest(source_path=folder.name)
+    )
+    assert all(paths[key] == value for key, value in imported.local_audio_paths.items())
+
+
+def test_catalog_loads_external_measurements_only_for_matching_file_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "music"
+    library.mkdir()
+    audio = library / "Track.mp3"
+    audio.write_bytes(b"test")
+    monkeypatch.setattr(local_library_module, "read_local_track_metadata", _metadata)
+    db_path = tmp_path / "analysis.sqlite3"
+    stat = audio.stat()
+    with closing(open_library_analysis(db_path)) as db, db:
+        db.execute(
+            "INSERT INTO catalog_analysis VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                semantic_library_id(library),
+                audio.name,
+                "essentia",
+                "test",
+                stat.st_size,
+                stat.st_mtime_ns,
+                "complete",
+                AudioFeatures(tempo=125).model_dump_json(),
+                AudioFeatureProvenance(provider="essentia").model_dump_json(),
+                None,
+            ),
+        )
+
+    def catalog_track():
+        return json.loads(next(stream_local_catalog(library, db_path)))["tracks"][0]
+
+    assert catalog_track()["audio_features"]["tempo"] == 125
+    assert catalog_track()["audio_feature_provenance"]["provider"] == "essentia"
+    audio.write_bytes(b"changed")
+    assert catalog_track()["audio_features"] is None
 
 
 def _dff_chunk(chunk_id: bytes, data: bytes) -> bytes:
@@ -33,13 +105,9 @@ def _minimal_dff() -> bytes:
     channel_count = 2
     properties = b"SND "
     properties += _dff_chunk(b"FS  ", sample_rate.to_bytes(4, "big"))
-    properties += _dff_chunk(
-        b"CHNL", channel_count.to_bytes(2, "big") + b"SLFTSRGT"
-    )
+    properties += _dff_chunk(b"CHNL", channel_count.to_bytes(2, "big") + b"SLFTSRGT")
     compression_name = b"not compressed"
-    properties += _dff_chunk(
-        b"CMPR", b"DSD " + bytes((len(compression_name),)) + compression_name
-    )
+    properties += _dff_chunk(b"CMPR", b"DSD " + bytes((len(compression_name),)) + compression_name)
 
     channel_bytes = sample_rate // 8 // 4
     dsd = bytes((0x69, 0x96, 0x96, 0x69)) * (channel_bytes // 2)
@@ -276,9 +344,7 @@ def test_discovers_and_imports_a_deep_m3u8_with_sibling_audio(tmp_path: Path) ->
     result = LocalPlaylistImporter(
         music_root=music_root,
         metadata_reader=_metadata,
-    ).import_playlist(
-        LocalPlaylistImportRequest(source_path=discovered.path, recursive=False)
-    )
+    ).import_playlist(LocalPlaylistImportRequest(source_path=discovered.path, recursive=False))
 
     assert result.source_kind == "m3u8"
     assert result.playlist.name == "Main Set"

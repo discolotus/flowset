@@ -137,10 +137,14 @@ def _enable_huggingface_offline(cache_dir: Path | None = None) -> None:
 class LocalClapBackend(_ConfiguredBackend):
     backend_id = "local-clap"
     display_name = "Local CLAP"
-    capability_names = ["text_similarity", "embedding_extraction"]
+    capability_names = ["text_similarity", "reference_similarity", "embedding_extraction"]
     checkpoint_setting = "CLAP_CHECKPOINT"
     runtime_modules = ("laion_clap",)
     embedding_representation = "clap-htsat-tiny-model-native-v1"
+    default_representation = SemanticRepresentationIdentity(
+        layer="audio_projection", pooling="model_native", segment="model_native_10s"
+    )
+    supported_representations = (default_representation,)
     license_note = (
         "CLAP software and checkpoint licenses are operator-supplied and must be reviewed."
     )
@@ -197,11 +201,15 @@ class LocalClapBackend(_ConfiguredBackend):
 class LocalMuqMulanBackend(_ConfiguredBackend):
     backend_id = "local-muq-mulan"
     display_name = "Local MuQ-MuLan"
-    capability_names = ["text_similarity", "embedding_extraction"]
+    capability_names = ["text_similarity", "reference_similarity", "embedding_extraction"]
     checkpoint_setting = "MUQ_MULAN_CHECKPOINT"
     runtime_modules = ("librosa", "muq", "torch")
     license_note = "Published MuQ-MuLan weights are CC-BY-NC-4.0 and are not bundled by Flowset."
     embedding_representation = "muq-mulan-audio-30s-24khz-v1"
+    default_representation = SemanticRepresentationIdentity(
+        layer="audio_projection", pooling="model_native", segment="first_30s"
+    )
+    supported_representations = (default_representation,)
 
     @cached_property
     def _model(self):
