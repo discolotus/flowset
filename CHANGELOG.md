@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0-preview.18] - 2026-12-01
+
+- Add an interactive model comparison and explain exactly which searches need text, a
+  reference song, or local audio alone.
+- Search the configured library by default and start reference-song discovery from Library.
+- Build resumable analysis caches on a removable volume, including embeddings and Essentia
+  measurements, and share them with the local discovery API.
+
 ## [0.2.0-preview.17] - 2026-09-14
 
 - Add the library-first Flowset workspace with expandable local folders, favorites, fuzzy search,

@@ -38,6 +38,7 @@ import {
   importLocalPlaylist,
   localAudioPreviewUrl,
   previewRecipe,
+  readLocalCatalog,
   resolveAudioFeatures,
   selectLocalLibraryRoot,
 } from "./lib/api";
@@ -354,7 +355,21 @@ export default function App() {
     }
   })();
   const [sourceMode, setSourceMode] = useState<"local" | "demo">("local");
-  const [workspaceMode, setWorkspaceMode] = useState<"library" | "builder" | "semantic-lab" | "learning">("library");
+  const [workspaceMode, setWorkspaceMode] = useState<"library" | "builder" | "semantic-lab" | "learning">(() => {
+    if (window.location.hash === "#learn") return "learning";
+    return "library";
+  });
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [workspaceMode]);
+  const [discoveryScope, setDiscoveryScope] = useState<"library" | "sources">("library");
+  const [discoveryReference, setDiscoveryReference] = useState<{ track: Track; request: number }>();
+  const [libraryMeasurements, setLibraryMeasurements] = useState<readonly Track[]>([]);
+  const [catalog, setCatalog] = useState<(Awaited<ReturnType<typeof readLocalCatalog>> & { root: string }) | null>(null);
+  const [catalogProgress, setCatalogProgress] = useState(0);
+  const [catalogError, setCatalogError] = useState("");
+  const [catalogRefresh, setCatalogRefresh] = useState(0);
+  const pendingDiscoveryScore = useRef<{ sourceId: string; key: string } | null>(null);
   const [semanticRuns, setSemanticRuns] = useState<readonly SemanticExperimentRunV1[]>(() =>
     readBrowserWorkspaceState(localStorage).semanticRuns,
   );
@@ -565,8 +580,31 @@ export default function App() {
   }, [featureProvider, selectedIds, sourceMode]);
 
   useEffect(() => {
-    setSemanticScoreKeys({ distribution: null, split: null, subgroup: null, sort: null });
+    const pending = pendingDiscoveryScore.current;
+    const key = pending && sourceMode === "local" && selectedIds.has(pending.sourceId) ? pending.key : null;
+    pendingDiscoveryScore.current = null;
+    setSemanticScoreKeys({ distribution: key, split: null, subgroup: null, sort: key });
   }, [selectedIds, sourceMode]);
+
+  const catalogRoot = library?.root_id ?? folderBrowser?.root_id ?? "configured-root";
+  const liveCatalog = catalog?.root === catalogRoot ? catalog : null;
+  const needsCatalog = sourceMode === "local" && (
+    (workspaceMode === "builder" && discoveryScope === "library") || workspaceMode === "semantic-lab"
+  );
+  useEffect(() => {
+    if (!needsCatalog || liveCatalog) return;
+    const controller = new AbortController();
+    setCatalogError("");
+    setCatalogProgress(0);
+    readLocalCatalog(controller.signal, (count) => {
+      if (!controller.signal.aborted) setCatalogProgress(count);
+    }).then((result) => {
+      if (!controller.signal.aborted) setCatalog({ ...result, root: catalogRoot });
+    }).catch((reason: unknown) => {
+      if (!controller.signal.aborted) setCatalogError(reason instanceof Error ? reason.message : "Could not read the library.");
+    });
+    return () => controller.abort();
+  }, [catalogRoot, liveCatalog, needsCatalog, catalogRefresh]);
 
   const playlists = sourceMode === "local" ? localPlaylists : demoPlaylists;
 
@@ -583,14 +621,55 @@ export default function App() {
     uniqueTracks.flatMap((track) => localAudioPaths[track.id] ? [[track.id, localAudioPaths[track.id]]] : []),
   ), [localAudioPaths, uniqueTracks]);
 
+  const catalogTracks = useMemo(() => {
+    if (!liveCatalog) return [];
+    const importedTracks = new Map(deduplicateTracks(localPlaylists).map((track) => [track.id, track]));
+    const measuredTracks = new Map(libraryMeasurements.map((track) => [track.id, track]));
+    return liveCatalog.tracks.map((track) => {
+      const imported = importedTracks.get(track.id);
+      const measured = measuredTracks.get(track.id);
+      if (!imported && !measured) return track;
+      const featureSource = measured?.audio_features ? measured : imported?.audio_features ? imported : track;
+      return {
+        ...track,
+        audio_features: featureSource?.audio_features,
+        audio_feature_provenance: featureSource?.audio_feature_provenance,
+        semantic_scores: measured?.semantic_scores?.length ? measured.semantic_scores : imported?.semantic_scores,
+      };
+    });
+  }, [liveCatalog, localPlaylists, libraryMeasurements]);
+  const entireLibrary = sourceMode === "local" && discoveryScope === "library";
+  const discoveryTracks = entireLibrary ? catalogTracks : uniqueTracks;
+  const discoveryPaths = entireLibrary ? liveCatalog?.audioPaths ?? {} : selectedAudioPaths;
+  const libraryArousalCount = useMemo(() => catalogTracks.filter((track) => track.audio_features?.arousal != null).length, [catalogTracks]);
+  const libraryEnergyCount = useMemo(() => catalogTracks.filter((track) => track.audio_features?.energy != null).length, [catalogTracks]);
+
+  function startLibraryDraft(tracks: Track[], name: string, scoreKey?: string) {
+    const id = `library-discovery-${Date.now()}`;
+    if (scoreKey) pendingDiscoveryScore.current = { sourceId: id, key: scoreKey };
+    setLocalPlaylists((current) => [...current.filter((playlist) => !playlist.id.startsWith("library-discovery-")), { id, name, tracks, description: "Library discovery · draft" }]);
+    setLocalAudioPaths((current) => ({ ...current, ...Object.fromEntries(tracks.map(({ id: trackId }) => [trackId, discoveryPaths[trackId]])) }));
+    setSelectedIds(new Set([id]));
+  }
+
   const applyDiscoveryRanking = (ranking: import("./lib/types").SemanticRankResponse, name: string) => {
     const byTrack = new Map(ranking.results.map((item) => [item.track_id, item.scores]));
-    setLocalPlaylists((current) => current.map((playlist) => ({
-      ...playlist,
-      tracks: playlist.tracks.map((track) => byTrack.has(track.id)
+    const attachScores = (track: Track) => byTrack.has(track.id)
         ? { ...track, semantic_scores: mergeSemanticScores(track.semantic_scores, byTrack.get(track.id) ?? []) }
-        : track),
-    })));
+        : track;
+    if (entireLibrary) {
+      const scores = new Map(ranking.results.flatMap((item) => {
+        const score = item.scores.find(({ key }) => key === ranking.score_key)?.score;
+        return score === undefined ? [] : [[item.track_id, score] as const];
+      }));
+      const candidates = discoveryTracks.length <= 5000 ? discoveryTracks : discoveryTracks
+        .filter(({ id }) => scores.has(id))
+        .sort((a, b) => scores.get(b.id)! - scores.get(a.id)! || a.id.localeCompare(b.id))
+        .slice(0, 50);
+      startLibraryDraft(candidates.map(attachScores), name, ranking.score_key);
+    } else {
+      setLocalPlaylists((current) => current.map((playlist) => ({ ...playlist, tracks: playlist.tracks.map(attachScores) })));
+    }
     setRecipeName(name);
     setSplitEnabled(false);
     setSubgroupEnabled(false);
@@ -601,16 +680,17 @@ export default function App() {
     setSemanticScoreKeys({ distribution: ranking.score_key, split: null, subgroup: null, sort: ranking.score_key });
   };
   const applyListeningPreset = (preset: ListeningPreset) => {
+    if (entireLibrary) startLibraryDraft(discoveryTracks, preset === "journey" ? "Energy journey" : "Mood crates");
     setSemanticScoreKeys({ distribution: null, split: null, subgroup: null, sort: null });
     setRecipeName(preset === "journey" ? "Energy journey" : "Mood crates");
-    setDistributionParameter(preset === "journey" ? journeyParameter : "valence");
+    setDistributionParameter(preset === "journey" ? discoveryJourneyParameter : "valence");
     setSplitEnabled(preset === "crates");
     setSplitFactors([{ id: "factor-1", parameter: "valence", binCount: 3 }]);
     setSubgroupEnabled(preset === "crates");
-    setSubgroupParameter(journeyParameter);
+    setSubgroupParameter(discoveryJourneyParameter);
     setSubgroupBinCount(2);
     setSortEnabled(true);
-    setSortParameter(preset === "journey" ? journeyParameter : "tempo");
+    setSortParameter(preset === "journey" ? discoveryJourneyParameter : "tempo");
     setSortDirection("ascending");
   };
 
@@ -645,6 +725,7 @@ export default function App() {
   );
   const journeyParameter = (numericParameterCoverage.get("arousal")?.available ?? 0)
     > (numericParameterCoverage.get("energy")?.available ?? 0) ? "arousal" : "energy";
+  const discoveryJourneyParameter = entireLibrary ? (libraryArousalCount > libraryEnergyCount ? "arousal" : "energy") : journeyParameter;
   const sortParameterCoverage = useMemo(
     () => new Map<SortParameter, ParameterCoverage>(
       SORT_PARAMETERS.map(({ value }) => [value, parameterCoverage(uniqueTracks, value)]),
@@ -1148,6 +1229,9 @@ export default function App() {
     setAnalysisCacheDirectories({});
     setAnalysisStatus(null);
     setLibraryRootPath(path);
+    setLibraryMeasurements([]);
+    setDiscoveryReference(undefined);
+    setDiscoveryScope("library");
     setFolderBrowser(listing);
     setLibrary(listing);
     if (localSourceMethod === "playlist-files") await searchPlaylistFiles("");
@@ -1497,7 +1581,7 @@ export default function App() {
     <div className="min-h-screen bg-ink text-white selection:bg-acid selection:text-ink">
       <a href={workspaceMode === "library" ? "#library-workspace" : "#workspace"} className="skip-link">Skip to workspace</a>
       <header className="sticky top-0 z-30 border-b border-line/80 bg-ink/90 backdrop-blur-xl">
-        <nav className="mx-auto flex max-w-[1480px] items-center justify-between px-5 py-4 lg:px-8" aria-label="Primary navigation">
+        <nav className="mx-auto flex max-w-[1480px] flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-5 sm:py-4 lg:px-8" aria-label="Primary navigation">
           <div className="flex items-center gap-3">
             <img className="brand-mark" src="/flowset-icon.png" alt="" />
             <div>
@@ -1505,11 +1589,11 @@ export default function App() {
               <p className="text-[9px] uppercase tracking-[0.2em] text-mist/70">Library desk</p>
             </div>
           </div>
-          <div className="flex items-center gap-4">
-            <div role="group" aria-label="Workspace" className="source-mode-tabs">
+          <div className="flex w-full min-w-0 items-center gap-4 sm:w-auto">
+            <div role="group" aria-label="Workspace" className="source-mode-tabs workspace-tabs">
               <button type="button" className={workspaceMode === "library" ? "active" : ""} aria-pressed={workspaceMode === "library"} onClick={() => setWorkspaceMode("library")}>Library</button>
-              <button type="button" className={workspaceMode === "builder" ? "active" : ""} aria-pressed={workspaceMode === "builder"} onClick={() => setWorkspaceMode("builder")}>Playlist Builder</button>
-              <button type="button" className={workspaceMode === "semantic-lab" ? "active" : ""} aria-pressed={workspaceMode === "semantic-lab"} onClick={() => setWorkspaceMode("semantic-lab")}>Semantic Lab</button>
+              <button type="button" className={workspaceMode === "builder" ? "active" : ""} aria-pressed={workspaceMode === "builder"} onClick={() => setWorkspaceMode("builder")}>Find &amp; build</button>
+              <button type="button" className={workspaceMode === "semantic-lab" ? "active" : ""} aria-pressed={workspaceMode === "semantic-lab"} onClick={() => setWorkspaceMode("semantic-lab")}>Analysis tools</button>
               <button type="button" className={workspaceMode === "learning" ? "active" : ""} aria-pressed={workspaceMode === "learning"} onClick={() => setWorkspaceMode("learning")}>Learn</button>
             </div>
             <span className="hidden text-[10px] uppercase tracking-[0.16em] text-acid/65 sm:block">
@@ -1519,9 +1603,18 @@ export default function App() {
         </nav>
       </header>
 
-      <LibraryDesk visible={workspaceMode === "library"} onTools={() => setWorkspaceMode("semantic-lab")} onDraft={(tracks, paths, name) => {
+      <LibraryDesk key={libraryRootPath ?? "initial-library"} visible={workspaceMode === "library"} onTools={() => setWorkspaceMode("semantic-lab")}
+        onLoadedTracksChange={setLibraryMeasurements}
+        onFindSimilar={(track) => {
+          setSourceMode("local");
+          setDiscoveryScope("library");
+          setDiscoveryReference((current) => ({ track, request: (current?.request ?? 0) + 1 }));
+          setWorkspaceMode("builder");
+        }} onDraft={(tracks, paths, name) => {
         const playlist = { id: `library-draft-${Date.now()}`, name, tracks, description: "Library selection · draft" };
         setSourceMode("local");
+        setDiscoveryScope("sources");
+        setDiscoveryReference(undefined);
         setLocalPlaylists(current => [...current, playlist]);
         setSelectedIds(new Set([playlist.id]));
         setLocalAudioPaths(current => ({ ...current, ...paths }));
@@ -1537,40 +1630,38 @@ export default function App() {
           </Suspense>
         ) : workspaceMode === "semantic-lab" ? (
           <SemanticLab
-            tracks={uniqueTracks}
-            audioPaths={selectedAudioPaths}
+            tracks={uniqueTracks.length && sourceMode === "local" ? uniqueTracks : catalogTracks}
+            audioPaths={uniqueTracks.length && sourceMode === "local" ? selectedAudioPaths : liveCatalog?.audioPaths ?? {}}
             runs={semanticRuns}
             onRunsChange={changeSemanticRuns}
             onPromote={promoteSemanticRun}
+            hasDraft={sourceMode === "local" && uniqueTracks.length > 0}
+            onOpenDiscovery={() => { setDiscoveryScope("library"); setSourceMode("local"); setWorkspaceMode("builder"); }}
           />
         ) : <>
-        <section className="max-w-4xl">
-          <p className="eyebrow">Your library, rediscovered</p>
-          <h1 className="mt-3 max-w-3xl text-balance font-display text-4xl font-semibold leading-[1.02] tracking-[-0.045em] text-white sm:text-5xl lg:text-6xl">
-            Find the music for your next moment.
-          </h1>
-          <p className="mt-5 max-w-2xl text-pretty text-sm leading-6 text-mist/65 sm:text-base sm:leading-7">
-            Start with a feeling, a favorite song, or an energy journey. Listen to the matches,
-            shape your playlists, and export when they feel right.
-          </p>
-        </section>
-
         <MusicDiscovery
-          tracks={uniqueTracks}
-          audioPaths={selectedAudioPaths}
+          key={discoveryReference?.request ?? 0}
+          tracks={discoveryTracks}
+          audioPaths={discoveryPaths}
           fixture={sourceMode === "demo"}
-          journeyParameter={journeyParameter}
-          canJourney={(numericParameterCoverage.get(journeyParameter)?.available ?? 0) > 0}
-          canCrates={["valence", journeyParameter, "tempo"].every((parameter) => (numericParameterCoverage.get(parameter as NumericParameter)?.available ?? 0) > 0)}
+          scope={entireLibrary ? "library" : "sources"}
+          onScopeChange={(scope) => { setDiscoveryScope(scope); if (scope === "library") setSourceMode("local"); }}
+          libraryStatus={entireLibrary ? { ready: liveCatalog !== null, count: catalogProgress, error: catalogError, skipped: liveCatalog?.skipped ?? 0, refresh: () => { setCatalog(null); setCatalogRefresh((value) => value + 1); } } : undefined}
+          initialReference={discoveryReference?.track}
+          journeyParameter={discoveryJourneyParameter}
+          canJourney={discoveryTracks.length <= 5000 && (entireLibrary ? libraryArousalCount + libraryEnergyCount > 0 : (numericParameterCoverage.get(journeyParameter)?.available ?? 0) > 0)}
+          canCrates={discoveryTracks.length <= 5000 && (entireLibrary
+            ? ["valence", discoveryJourneyParameter, "tempo"].every((parameter) => catalogTracks.some((track) => track.audio_features?.[parameter as "valence" | "energy" | "arousal" | "tempo"] != null))
+            : ["valence", journeyParameter, "tempo"].every((parameter) => (numericParameterCoverage.get(parameter as NumericParameter)?.available ?? 0) > 0))}
           onApplyRanking={applyDiscoveryRanking}
           onPreset={applyListeningPreset}
           onAdvanced={() => setWorkspaceMode("semantic-lab")}
         />
-        <section className="mt-10 border-y border-line py-6" aria-labelledby="sources-heading">
+        <section hidden={entireLibrary} className="mt-10 border-y border-line py-6" aria-labelledby="sources-heading">
           <div className="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
             <div>
               <p className="eyebrow">Source pool</p>
-              <h2 id="sources-heading" className="mt-1 font-display text-xl font-semibold">Choose one or several playlists</h2>
+              <h2 id="sources-heading" className="mt-1 font-display text-xl font-semibold">Narrow to selected sources</h2>
             </div>
             <SourceSummary
               selectedCount={selectedPlaylists.length}

@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     reccobeats_max_rate_limit_retries: int = 1
     essentia_audio_root: Path | None = None
     essentia_model_dir: Path | None = None
+    flowset_library_analysis_db: Path | None = None
     essentia_mood_worker_timeout_seconds: float = 180.0
     clap_checkpoint: Path | None = _SEMANTIC_MODEL_ROOT / "clap" / "630k-audioset-best.pt"
     clap_audio_root: Path | None = None
@@ -49,7 +50,6 @@ class Settings(BaseSettings):
     semantic_max_embedding_dimension: int = Field(default=4096, ge=1, le=8192)
     semantic_embedding_cache_entries: int = Field(default=128, ge=1, le=2000)
     semantic_cache_path: Path | None = Field(default_factory=_default_semantic_cache_path)
-
     model_config = SettingsConfigDict(
         env_file=(".env", "../../.env"),
         env_file_encoding="utf-8",

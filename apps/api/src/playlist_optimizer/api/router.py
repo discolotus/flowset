@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 
 from playlist_optimizer.analysis_progress import (
     AnalysisProgressRegistry,
@@ -21,6 +21,7 @@ from playlist_optimizer.local_library import (
     LocalLibraryBrowser,
     LocalPlaylistImporter,
     resolve_local_audio_file,
+    stream_local_catalog,
 )
 from playlist_optimizer.models import (
     AudioFeatureProgressSnapshot,
@@ -820,6 +821,22 @@ def browse_local_library(
         return LocalLibraryBrowser(music_root=music_root).browse(path)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/local-library/catalog")
+def read_local_catalog(
+    http_request: Request,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> StreamingResponse:
+    _require_loopback(http_request)
+    music_root = settings.essentia_audio_root
+    if music_root is None or not music_root.is_dir():
+        raise HTTPException(status_code=503, detail="Choose a local music folder in Library first.")
+    return StreamingResponse(
+        stream_local_catalog(music_root, settings.flowset_library_analysis_db),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.get("/local-library/playlists", response_model=LocalPlaylistDiscoveryResponse)

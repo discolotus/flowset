@@ -114,11 +114,13 @@ class FakeMertBackend(FakeSemanticBackend):
                 "pooling": "mean",
                 "segment": "whole_track",
             },
-            supported_representations=[{
-                "layer": "last_hidden_state",
-                "pooling": "mean",
-                "segment": "whole_track",
-            }],
+            supported_representations=[
+                {
+                    "layer": "last_hidden_state",
+                    "pooling": "mean",
+                    "segment": "whole_track",
+                }
+            ],
         )
 
     def embed(self, audio_paths: list[Path]) -> list[list[float]]:
@@ -569,9 +571,7 @@ def test_semantic_cache_prune_requires_a_filter_or_explicit_all_spaces() -> None
     try:
         client = TestClient(app)
         unscoped = client.post("/api/v1/semantic/cache/prune", json={})
-        explicit = client.post(
-            "/api/v1/semantic/cache/prune", json={"all_spaces": True}
-        )
+        explicit = client.post("/api/v1/semantic/cache/prune", json={"all_spaces": True})
     finally:
         app.dependency_overrides.clear()
 
@@ -756,14 +756,17 @@ def test_clap_exposes_audio_embeddings(tmp_path: Path, monkeypatch) -> None:
             assert use_tensor is True
             return FakeValue([[1.0, 0.0] for _ in labels])
 
-    monkeypatch.setitem(
-        sys.modules, "laion_clap", SimpleNamespace(CLAP_Module=FakeClapModule)
-    )
+    monkeypatch.setitem(sys.modules, "laion_clap", SimpleNamespace(CLAP_Module=FakeClapModule))
     monkeypatch.setattr("playlist_optimizer.semantic.find_spec", lambda _module: object())
     backend = LocalClapBackend(checkpoint)
 
     capabilities = backend.capabilities()
-    assert capabilities.capabilities == ["text_similarity", "embedding_extraction"]
+    assert capabilities.capabilities == [
+        "text_similarity",
+        "reference_similarity",
+        "embedding_extraction",
+    ]
+    assert capabilities.default_representation in capabilities.supported_representations
     assert capabilities.embedding_representation == "clap-htsat-tiny-model-native-v1"
     assert backend.embed([audio_path]) == [[0.25, 0.75]]
 

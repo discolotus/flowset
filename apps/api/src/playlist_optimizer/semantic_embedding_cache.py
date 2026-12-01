@@ -54,11 +54,16 @@ class EmbeddingInferenceCache:
         self,
         capacity: int,
         persistent: PersistentSemanticArtifactStore | None = None,
+        *,
+        require_persistence: bool = False,
     ):
         if capacity < 1:
             raise ValueError("Embedding cache capacity must be positive")
         self.capacity = capacity
         self.persistent = persistent
+        if require_persistence and persistent is None:
+            raise ValueError("A persistent embedding store is required")
+        self._require_persistence = require_persistence
         self._entries: OrderedDict[EmbeddingCacheKey, tuple[float, ...]] = OrderedDict()
         self._in_flight: dict[EmbeddingCacheKey, Future[tuple[float, ...]]] = {}
         self._lock = Lock()
@@ -139,21 +144,21 @@ class EmbeddingInferenceCache:
                         evictions += 1
                     self._in_flight.pop(key, None)
                 future.set_result(tuple(persisted))
-                return EmbeddingCacheLookup(
-                    values=persisted, status="hit", evictions=evictions
-                )
+                return EmbeddingCacheLookup(values=persisted, status="hit", evictions=evictions)
 
         try:
             computed = tuple(float(value) for value in compute())
+            if self.persistent is not None and audio_path is not None:
+                if self._require_persistence:
+                    self.persistent.put(_artifact_key(key), audio_path, list(computed))
+                else:
+                    with suppress(OSError, ValueError, sqlite3.Error):
+                        self.persistent.put(_artifact_key(key), audio_path, list(computed))
         except BaseException as exc:
             with self._lock:
                 self._in_flight.pop(key, None)
             future.set_exception(exc)
             raise
-
-        if self.persistent is not None and audio_path is not None:
-            with suppress(OSError, ValueError, sqlite3.Error):
-                self.persistent.put(_artifact_key(key), audio_path, list(computed))
 
         evictions = 0
         with self._lock:

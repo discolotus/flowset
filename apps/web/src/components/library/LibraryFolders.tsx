@@ -21,7 +21,7 @@ import type {
 export function LibraryFolders({
   root,
   current,
-  onOpen,
+  onOpen: openFolder,
   onError,
   loaded,
   onToggle,
@@ -44,6 +44,12 @@ export function LibraryFolders({
   const [busy, setBusy] = useState(new Set<string>());
   const [favorites, setFavorites] = useState<FavoriteFolder[]>([]);
   const [query, setQuery] = useState("");
+  const [mobileExpanded, setMobileExpanded] = useState<boolean | null>(null);
+  const showMobileSources = mobileExpanded ?? loaded.length === 0;
+  function onOpen(folder: LocalLibraryFolder) {
+    openFolder(folder);
+    setMobileExpanded(false);
+  }
   useEffect(() => {
     try {
       setFavorites(
@@ -170,7 +176,15 @@ export function LibraryFolders({
     );
   };
   return (
-    <aside className="desk-sidebar" aria-label="Library locations">
+    <aside className="desk-sidebar" aria-label="Library locations" data-mobile-expanded={showMobileSources}>
+      <button
+        className="desk-mobile-sources-toggle"
+        aria-expanded={showMobileSources}
+        onClick={() => setMobileExpanded(!showMobileSources)}
+      >
+        <Folder /> Music sources {loaded.length > 0 && `(${loaded.length})`}
+        {showMobileSources ? <CaretDown /> : <CaretRight />}
+      </button>
       <div className="desk-side-title">
         <Star /> Favorites
       </div>

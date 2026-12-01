@@ -31,6 +31,18 @@ it("uses the MERT reference endpoint and advertised representation", async () =>
   await userEvent.click(screen.getByRole("button", { name: "Find matches" }));
   expect(rank).toHaveBeenCalledWith({ backendId: "local-mert", referenceTrackId: "one", audioPaths: { one: "one.wav", two: "two.wav" }, representation: mert.default_representation });
 });
+it("opens with a Library reference and can search the full pool using CLAP", async () => {
+  const clap: SemanticBackendCapabilities = { ...textBackend, capabilities: ["text_similarity", "reference_similarity"], default_representation: mert.default_representation };
+  vi.spyOn(api, "getSemanticCapabilities").mockResolvedValue([clap, mert]);
+  const rank = vi.spyOn(api, "rankSemanticReference").mockResolvedValue({ ...response, backend: clap });
+  render(<MusicDiscovery {...props()} scope="library" onScopeChange={vi.fn()} initialReference={tracks[0]} />);
+  expect((screen.getByLabelText("Search in") as HTMLSelectElement).value).toBe("library");
+  expect(screen.getByText(/Starting from/).textContent).toContain("one");
+  await userEvent.click(screen.getByText("Search options"));
+  await userEvent.selectOptions(await screen.findByLabelText("Discovery model"), "local-clap");
+  await userEvent.click(screen.getByRole("button", { name: "Find matches" }));
+  expect(rank).toHaveBeenCalledWith({ backendId: "local-clap", referenceTrackId: "one", audioPaths: { one: "one.wav", two: "two.wav" }, representation: clap.default_representation });
+});
 it("ignores an inference result when the selected source changes", async () => {
   setup(); let resolve!: (value: SemanticRankResponse) => void;
   vi.spyOn(api, "rankSemanticAudio").mockReturnValue(new Promise((done) => { resolve = done; }));

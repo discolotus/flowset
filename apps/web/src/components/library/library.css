@@ -90,6 +90,9 @@
   top: 77px;
   align-self: start;
 }
+.library-desk .desk-mobile-sources-toggle {
+  display: none;
+}
 .desk-side-title {
   display: flex;
   align-items: center;
@@ -350,6 +353,9 @@
   white-space: nowrap;
   text-overflow: ellipsis;
   margin-top: 3px;
+}
+.desk-track-name .desk-track-artist {
+  display: none;
 }
 .desk-table-footer {
   display: flex;
@@ -618,6 +624,7 @@
 @media (max-width: 760px) {
   .library-desk {
     display: block;
+    padding-bottom: calc(126px + env(safe-area-inset-bottom));
   }
   .library-desk[hidden] {
     display: none;
@@ -626,6 +633,25 @@
     position: static;
     max-height: 290px;
     border-bottom: 1px solid #344032;
+  }
+  .desk-sidebar[data-mobile-expanded] {
+    padding: 8px 12px;
+  }
+  .library-desk .desk-mobile-sources-toggle {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 44px;
+    margin-bottom: 12px;
+  }
+  .desk-mobile-sources-toggle > svg:last-child {
+    margin-left: auto;
+  }
+  .desk-sidebar[data-mobile-expanded="false"] > :not(.desk-mobile-sources-toggle) {
+    display: none;
+  }
+  .desk-sidebar[data-mobile-expanded="false"] > .desk-mobile-sources-toggle {
+    margin-bottom: 0;
   }
   .desk-toolbar {
     flex-wrap: wrap;
@@ -637,19 +663,29 @@
     max-height: 480px;
   }
   .desk-player {
-    height: 95px;
-    gap: 8px;
-    padding: 10px;
+    height: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
   }
-  .desk-player > svg,
-  .desk-player > button {
+  .desk-player > svg {
     display: none;
   }
   .desk-player > div {
-    width: 130px;
+    width: auto;
+    min-width: 0;
   }
-  .desk-player audio {
-    width: 120px;
+  .desk-player > button {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+    align-items: center;
+  }
+  .desk-player audio,
+  .desk-player > span {
+    grid-column: 1 / -1;
+    width: 100%;
   }
   .desk-form-grid {
     grid-template-columns: 1fr;
@@ -723,8 +759,23 @@
   .desk-toolbar h1 {
     overflow-wrap: anywhere;
   }
-  .desk-player > div {
-    min-width: 80px;
+}
+@media (max-width: 540px) {
+  .desk-main:not(.desk-results-mode) .desk-track-table :is(th, td):nth-child(n + 3):not(:nth-child(4)) {
+    display: none;
+  }
+  .desk-main:not(.desk-results-mode) .desk-track-table td:nth-child(2) {
+    width: auto;
+    min-width: 0;
+  }
+  .desk-main:not(.desk-results-mode) .desk-track-name .desk-track-album {
+    display: none;
+  }
+  .desk-main:not(.desk-results-mode) .desk-track-name .desk-track-artist {
+    display: block;
+  }
+  .desk-track-name {
+    min-height: 44px;
   }
 }
 .desk-favorites > div {

@@ -110,6 +110,16 @@ button:active:not(:disabled) {
     @apply bg-acid/[0.09] text-acid shadow-[inset_0_0_0_1px_rgba(184,222,128,.16)];
   }
 
+  @media (max-width: 639px) {
+    .workspace-tabs {
+      @apply grid w-full grid-cols-4;
+    }
+
+    .workspace-tabs button {
+      @apply min-h-11 px-1 py-1 leading-tight;
+    }
+  }
+
   .library-browser,
   .library-candidates {
     @apply rounded-xl border border-line bg-panel/45 p-4 sm:p-5;

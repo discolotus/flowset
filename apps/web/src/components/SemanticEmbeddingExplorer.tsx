@@ -141,6 +141,11 @@ export function SemanticEmbeddingExplorer({ tracks, audioPaths, backends }: {
         <span className="rounded-full border border-line px-3 py-1">Cache {response.cache.hits} hits · {response.cache.misses} misses · {response.cache.deduplicated} shared</span>
       </div>
       <p className="mt-2 font-mono text-[10px] text-mist/45">Centered Gram PCA · 64 deterministic iterations · cosine neighbors · normalized-vector k-means k={clusterCount} · bounded to 100 tracks</p>
+      <label className="mt-4 block max-w-sm">Reference track
+        <select aria-label="Embedding reference track" className="mt-1 min-h-11 w-full rounded border border-line bg-ink p-2" value={referenceTrackId} onChange={(event) => setReferenceTrackId(event.target.value)}>
+          {analysis.points.map(({ trackId }) => <option key={trackId} value={trackId}>{metadata.get(trackId)?.name ?? trackId}</option>)}
+        </select>
+      </label>
       <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(18rem,1fr)]">
         <figure className="rounded-xl border border-line bg-black/15 p-3" aria-labelledby="embedding-map-caption">
           <figcaption id="embedding-map-caption" className="flex flex-wrap items-center justify-between gap-2 text-xs text-mist/60"><span>Deterministic PCA projection</span><span>Click a point to inspect its neighborhood</span></figcaption>

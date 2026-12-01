@@ -48,11 +48,12 @@ it("searches readable MERT references, previews locally, and inspects neighbors 
   const audioPaths = { "track-1": "authorized/one.mp3", "track-2": "authorized/two.mp3", "track-3": "authorized/three.mp3" };
   const view = render(<SemanticLab tracks={tracks} audioPaths={audioPaths} runs={[]} onRunsChange={onRunsChange} onPromote={onPromote} />);
 
+  await user.click(screen.getByRole("button", { name: /Compare with a track/ }));
   await user.type(await screen.findByLabelText("Search reference tracks"), "South Arc");
   expect(screen.queryByRole("radio", { name: /Readable Track/ })).toBeNull();
   await user.click(screen.getByRole("radio", { name: /Second Wave/ }));
   expect(screen.getByLabelText("Preview reference Second Wave").getAttribute("src")).toContain("authorized%2Ftwo.mp3");
-  expect((screen.getByLabelText("MERT representation") as HTMLSelectElement).value).toContain("last_hidden_state");
+  expect((screen.getByLabelText("Audio representation") as HTMLSelectElement).value).toContain("last_hidden_state");
   await user.click(screen.getByRole("button", { name: "Inspect nearest neighbors" }));
   await waitFor(() => expect(onRunsChange).toHaveBeenCalledTimes(1));
   expect(JSON.parse(String(vi.mocked(fetch).mock.calls[1][1]?.body)).reference_track_id).toBe("track-2");
@@ -235,15 +236,15 @@ it("filters a large subset, selects within the model limit, and keeps an explici
   const view = render(<SemanticLab {...props} />);
   await screen.findByRole("button", { name: "Select up to 2 matches" });
   await user.click(screen.getByRole("button", { name: "Select up to 2 matches" }));
-  const subset = screen.getByRole("group", { name: "Authorized track subset (2)" });
+  const subset = screen.getByRole("group", { name: "Tracks to analyze (2)" });
   expect(within(subset).getAllByRole("checkbox").filter((node) => (node as HTMLInputElement).checked)).toHaveLength(2);
   await user.type(screen.getByRole("searchbox", { name: "Find tracks" }), "Second");
   expect(within(subset).getAllByRole("checkbox")).toHaveLength(1);
   await user.click(screen.getByRole("button", { name: "Select up to 2 matches" }));
-  expect(screen.getByRole("group", { name: "Authorized track subset (1)" })).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Tracks to analyze (1)" })).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Clear track selection" }));
   view.rerender(<SemanticLab {...props} tracks={tracks.map((item) => ({ ...item, audio_features: { arousal: 0.5 } }))} />);
-  expect(screen.getByRole("group", { name: "Authorized track subset (0)" })).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Tracks to analyze (0)" })).toBeTruthy();
   await user.clear(screen.getByRole("searchbox", { name: "Find tracks" }));
   expect(screen.getByRole("button", { name: "Run prompt matrix" })).toHaveProperty("disabled", true);
 });

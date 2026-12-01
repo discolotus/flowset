@@ -1,7 +1,10 @@
+import json
 import math
 import os
 import re
-from collections.abc import Callable
+import sqlite3
+from collections.abc import Callable, Iterator
+from contextlib import closing, suppress
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -9,6 +12,7 @@ from pathlib import Path
 from mutagen import File as MutagenFile
 
 from playlist_optimizer.analysis_cache import AnalysisCacheStore
+from playlist_optimizer.library_measurements import overlay_library_measurements
 from playlist_optimizer.models import (
     InputPlaylist,
     LocalImportProblem,
@@ -21,6 +25,7 @@ from playlist_optimizer.models import (
     LocalPlaylistSourceKind,
     Track,
 )
+from playlist_optimizer.semantic_embedding_cache import semantic_library_id
 
 AUDIO_MEDIA_TYPES = {
     ".aac": "audio/aac",
@@ -64,6 +69,65 @@ _MAX_PLAYLIST_ENTRIES = 5000
 _MAX_DIRECTORY_ENTRIES_SCANNED = 100_000
 _MAX_M3U_BYTES = 5 * 1024 * 1024
 _MAX_BROWSE_ENTRIES = 20_000
+
+
+def stream_local_catalog(music_root: Path, analysis_db: Path | None = None) -> Iterator[str]:
+    """Read the authorized root independently of playlist imports and playlist size limits."""
+    root = music_root.resolve(strict=True)
+    if analysis_db is not None and analysis_db.is_file():
+        db = None
+        with suppress(sqlite3.Error):
+            db = sqlite3.connect(
+                f"{analysis_db.resolve().as_uri()}?mode=ro", uri=True, check_same_thread=False
+            )
+        if db is not None:
+            with closing(db):
+                yield from _stream_local_catalog(root, db)
+            return
+    yield from _stream_local_catalog(root, None)
+
+
+def _stream_local_catalog(root: Path, db: sqlite3.Connection | None) -> Iterator[str]:
+    library_id = semantic_library_id(root) if db is not None else ""
+    tracks: list[dict] = []
+    paths: dict[str, str] = {}
+    skipped = 0
+
+    def skip_directory(error: OSError) -> None:
+        nonlocal skipped
+        skipped += 1
+
+    for directory, folders, files in os.walk(root, onerror=skip_directory):
+        folders[:] = sorted(name for name in folders if not name.startswith("."))
+        for name in sorted(files):
+            candidate = Path(directory) / name
+            if (
+                name.startswith(".")
+                or candidate.suffix.casefold() not in SUPPORTED_AUDIO_EXTENSIONS
+            ):
+                continue
+            if candidate.is_symlink():
+                continue
+            try:
+                resolved = candidate.resolve(strict=True)
+                relative_path = resolved.relative_to(root).as_posix()
+                if not resolved.is_file():
+                    continue
+                track = _make_local_track(relative_path, read_local_track_metadata(resolved))
+                if db is not None:
+                    track = overlay_library_measurements(
+                        db, library_id, resolved, relative_path, track
+                    )
+            except (OSError, RuntimeError, ValueError):
+                skipped += 1
+                continue
+            tracks.append(track.model_dump(mode="json"))
+            paths[track.id] = relative_path
+            if len(tracks) == 100:
+                yield json.dumps({"tracks": tracks, "local_audio_paths": paths}) + "\n"
+                tracks.clear()
+                paths.clear()
+    yield json.dumps({"tracks": tracks, "local_audio_paths": paths, "skipped": skipped}) + "\n"
 
 
 def resolve_local_audio_file(music_root: Path, value: str) -> Path:
@@ -123,17 +187,21 @@ class LocalLibraryBrowser:
                     except OSError:
                         continue
                     if not is_directory:
-                        if (
-                            Path(entry.name).suffix.casefold() in SUPPORTED_AUDIO_EXTENSIONS
-                            and entry.is_file(follow_symlinks=False)
+                        if Path(
+                            entry.name
+                        ).suffix.casefold() in SUPPORTED_AUDIO_EXTENSIONS and entry.is_file(
+                            follow_symlinks=False
                         ):
                             if len(audio_files) >= _MAX_BROWSE_ENTRIES:
                                 raise ValueError(
                                     "A local listing can return at most 20000 audio files"
                                 )
-                            audio_files.append(LocalLibraryFolder(
-                                path=self._relative_path(current / entry.name), name=entry.name,
-                            ))
+                            audio_files.append(
+                                LocalLibraryFolder(
+                                    path=self._relative_path(current / entry.name),
+                                    name=entry.name,
+                                )
+                            )
                         continue
                     if len(folders) >= _MAX_BROWSE_ENTRIES:
                         raise ValueError("A local folder listing can return at most 20000 folders")
@@ -331,19 +399,9 @@ class LocalPlaylistImporter:
                 continue
 
             seen_relative_paths.add(relative_path)
-            track_id = _stable_id("local-track", relative_path)
-            tracks.append(
-                Track(
-                    id=track_id,
-                    name=metadata.name,
-                    artist=metadata.artist,
-                    album=metadata.album,
-                    duration_ms=metadata.duration_ms,
-                    isrc=metadata.isrc,
-                    release_year=metadata.release_year,
-                )
-            )
-            local_audio_paths[track_id] = relative_path
+            track = _make_local_track(relative_path, metadata)
+            tracks.append(track)
+            local_audio_paths[track.id] = relative_path
 
         if not tracks:
             raise ValueError("The selected local playlist contains no readable audio files")
@@ -487,6 +545,18 @@ class LocalPlaylistImporter:
                 continue
             candidates.append(candidate)
         return candidates, problems
+
+
+def _make_local_track(relative_path: str, metadata: LocalTrackMetadata) -> Track:
+    return Track(
+        id=_stable_id("local-track", relative_path),
+        name=metadata.name,
+        artist=metadata.artist,
+        album=metadata.album,
+        duration_ms=metadata.duration_ms,
+        isrc=metadata.isrc,
+        release_year=metadata.release_year,
+    )
 
 
 def read_local_track_metadata(path: Path) -> LocalTrackMetadata:

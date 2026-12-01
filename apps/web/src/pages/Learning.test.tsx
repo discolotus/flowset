@@ -22,11 +22,28 @@ it("teaches each package and distinguishes upstream features without running inf
     await user.click(screen.getByRole("button",{name:/MuQ \/ MuQ-MuLan/}));
     expect(screen.getByRole("heading",{name:"MuQ hidden states"})).not.toBeNull();
     expect(screen.getByLabelText("Feature availability")).toHaveProperty("value","all");
-    await user.click(screen.getByRole("button",{name:"Open Semantic Lab →"}));
+    await user.click(screen.getByRole("button",{name:"Open Analysis tools →"}));
     expect(props.onOpenLab).toHaveBeenCalledOnce();
     expect(props.onOpenBuilder).not.toHaveBeenCalled();
     expect(request).not.toHaveBeenCalled();
   } finally { vi.unstubAllGlobals(); }
+});
+it("compares recorded song and text examples and shows the available inputs", async () => {
+  const user = userEvent.setup();
+  mount();
+  const visual = screen.getByRole("region", { name: "Same input, different matches" });
+  expect(within(visual).getByText("No per-track descriptions are required.")).toBeTruthy();
+  expect(within(visual).getByText(/one description for the whole search/)).toBeTruthy();
+  const model = (name: string) => within(visual).getByRole("article", { name });
+  expect(within(model("MERT")).getByText("Codeine (Durs Remix)")).toBeTruthy();
+  expect(within(model("CLAP")).getByText("Slytherin")).toBeTruthy();
+  expect(within(model("MuQ-MuLan")).getByText("Vapo Vapo (Remix)")).toBeTruthy();
+
+  await user.click(within(visual).getByRole("button", { name: "Start with words" }));
+  expect(within(visual).getByText("Dark driving bass")).toBeTruthy();
+  expect(within(model("MERT")).getByText("MERT takes audio only")).toBeTruthy();
+  expect(within(model("CLAP")).getByText("Vapo Vapo (Remix)")).toBeTruthy();
+  expect(within(model("MuQ-MuLan")).getByText("Slytherin")).toBeTruthy();
 });
 it("changes the fictional ranking with query direction and labels the demo honestly", async()=>{
   mount();const slider=screen.getByLabelText("Query direction") as HTMLInputElement;
