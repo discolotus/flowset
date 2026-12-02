@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.0-preview.19] - 2026-12-01
+
+- Save selected tracks directly from Library, manage them under My playlists, and keep curation drafts and exports as separate actions.
+- Choose tracks while the catalog loads or send selections from Library to Analysis Tools. Try all four analysis tools with labeled demo data.
+- Add persistent full-feature analysis, expandable folder favorites, and tools for inspecting DJ set recordings.
+
 ## [0.2.0-preview.18] - 2026-12-01
 
 - Add an interactive model comparison and explain exactly which searches need text, a

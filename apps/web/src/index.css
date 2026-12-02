@@ -112,7 +112,7 @@ button:active:not(:disabled) {
 
   @media (max-width: 639px) {
     .workspace-tabs {
-      @apply grid w-full grid-cols-4;
+      @apply grid w-full grid-cols-6;
     }
 
     .workspace-tabs button {

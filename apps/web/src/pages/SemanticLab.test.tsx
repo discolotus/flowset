@@ -240,7 +240,7 @@ it("filters a large subset, selects within the model limit, and keeps an explici
   expect(within(subset).getAllByRole("checkbox").filter((node) => (node as HTMLInputElement).checked)).toHaveLength(2);
   await user.type(screen.getByRole("searchbox", { name: "Find tracks" }), "Second");
   expect(within(subset).getAllByRole("checkbox")).toHaveLength(1);
-  await user.click(screen.getByRole("button", { name: "Select up to 2 matches" }));
+  await user.click(screen.getByRole("button", { name: "Select all matches" }));
   expect(screen.getByRole("group", { name: "Tracks to analyze (1)" })).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Clear track selection" }));
   view.rerender(<SemanticLab {...props} tracks={tracks.map((item) => ({ ...item, audio_features: { arousal: 0.5 } }))} />);

@@ -27,6 +27,7 @@ PYINSTALLER_CONFIG_DIR="$project_root/apps/api/.pyinstaller" \
   --collect-all x_clip \
   --collect-all huggingface_hub \
   --collect-all sqlite_vec \
+  --add-data src/playlist_optimizer/dj_set_recognition_worker.py:playlist_optimizer \
   --collect-data transformers \
   --collect-submodules librosa \
   --collect-submodules transformers \

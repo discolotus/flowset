@@ -120,7 +120,7 @@ export const learningPackages: LearningPackage[] = [
       {label:"MusicExtractor output reference",url:"https://essentia.upf.edu/streaming_extractor_music.html"},
       {label:"Licensing",url:"https://essentia.upf.edu/licensing_information.html"},
     ],
-    exercise:["Open Find & build, set Search in to Selected sources, and choose a small local playlist.","Open Analysis & advanced controls, select Essentia, then analyze the selected tracks.","Inspect the values here, then try an energy journey or mood crates."],
+    exercise:["Open Find & curate, set Search in to Selected sources, and choose a small local playlist.","Open Analysis & advanced controls, select Essentia, then analyze the selected tracks.","Inspect the values here, then try an energy journey or mood crates."],
   },
 ];
 

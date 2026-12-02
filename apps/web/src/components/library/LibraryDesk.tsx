@@ -40,11 +40,14 @@ import "./library.css";
 
 const PAGE = 50;
 const names: Record<string, string> = {
+  full: "Full analysis",
   "local-clap": "CLAP",
   "local-muq-mulan": "MuQ-MuLan",
   "local-mert": "MERT",
   essentia: "Essentia",
 };
+const measurementJob = (job: LibraryJob | null) =>
+  job?.backend === "essentia" || job?.backend === "full";
 const numeric = (value: number | null | undefined, digits = 2) =>
   value == null ? "—" : value.toFixed(digits);
 const active = (j: LibraryJob) =>
@@ -61,22 +64,28 @@ function scoreKeys(job: LibraryJob | null) {
 
 export function LibraryDesk({
   visible,
-  onDraft,
+  onCurate,
+  onCreatePlaylist,
+  onViewPlaylist,
   onTools,
   onFindSimilar,
   onLoadedTracksChange,
 }: {
   visible: boolean;
-  onDraft: (
+  onCurate: (
     tracks: Track[],
     paths: Record<string, string>,
     name: string,
   ) => void;
-  onTools: () => void;
+  onCreatePlaylist: (rootId: string, name: string, tracks: Track[], paths: Record<string, string>) => Promise<{ id: string; name: string }>;
+  onViewPlaylist: (id: string) => void;
+  onTools: (tracks?: Track[], paths?: Record<string, string>) => void;
   onFindSimilar?: (track: Track) => void;
   onLoadedTracksChange?: (tracks: Track[]) => void;
 }) {
   const [root, setRoot] = useState<LocalLibraryBrowseResponse | null>(null);
+  const [selectionAction, setSelectionAction] = useState<"save" | "curate" | null>(null);
+  const [savedSelection, setSavedSelection] = useState<{ id: string; name: string } | null>(null);
   const [imports, setImports] = useState<
     Record<string, LocalPlaylistImportResponse>
   >({});
@@ -99,11 +108,10 @@ export function LibraryDesk({
   const [descending, setDescending] = useState(false);
   const [view, setView] = useState<"library" | "results">("library");
   const [composer, setComposer] = useState(false);
-  const [backend, setBackend] = useState("local-clap");
+  const [backend, setBackend] = useState("full");
   const [capabilities, setCapabilities] = useState<
     SemanticBackendCapabilities[]
   >([]);
-  const [jobName, setJobName] = useState("Deep rolling bass");
   const [prompts, setPrompts] = useState(
     "Minimal techno with deep rolling bass\nComplex syncopated bass groove",
   );
@@ -288,14 +296,16 @@ export function LibraryDesk({
   const candidates = useMemo(() => {
     if (view !== "results" || !left) return pool;
     let ids =
-      left.backend === "essentia"
+      left.backend === "full"
+        ? new Set((left.tracks ?? []).map((track) => track.id))
+        : left.backend === "essentia"
         ? new Set(
             Object.entries(left.results ?? {})
               .filter(([, r]) => r.status === "complete")
               .map(([id]) => id),
           )
         : new Set(rankedJobIds(left, leftKey, top));
-    if (combining && right && right.backend !== "essentia")
+    if (combining && right && !measurementJob(right))
       ids = combineJobIds(
         [...ids],
         rankedJobIds(right, rightKey, top),
@@ -309,8 +319,8 @@ export function LibraryDesk({
     return [...ids].flatMap((id) => {
       const track =
         left.results?.[id]?.track ??
-        (combining && right?.results?.[id]?.status === "complete"
-          ? right.results[id].track
+        (combining && (measurementJob(right) || right?.results?.[id]?.status === "complete")
+          ? right?.results?.[id]?.track
           : undefined) ??
         tracks.get(id);
       return track
@@ -439,15 +449,16 @@ export function LibraryDesk({
       if (!selection.length) throw new Error("Select tracks to analyze first.");
       if (selection.some((t) => !paths[t.id]))
         throw new Error("Some selected tracks have no local audio.");
+      const trackCount = `${selection.length} ${selection.length === 1 ? "track" : "tracks"}`;
       const job = await createLibraryJob({
-        name: jobName.trim(),
+        name: `${names[backend] ?? "Analysis"} · ${trackCount}`,
         backend,
         tracks: selection,
         audio_paths: Object.fromEntries(
           selection.map((t) => [t.id, paths[t.id]]),
         ),
         labels:
-          backend === "essentia" || backend === "local-mert"
+          backend === "full" || backend === "essentia" || backend === "local-mert"
             ? []
             : prompts
                 .split("\n")
@@ -471,14 +482,15 @@ export function LibraryDesk({
       setError(String(e));
     }
   }
-  async function draft() {
-    if (!selection.length) return;
+  async function useSelection(action: "save" | "curate") {
+    if (!selection.length || selectionAction) return;
     if (view === "results" && (left?.stale || (combining && right?.stale))) {
-      setError(
-        "Run a new analysis for changed sources before creating a playlist.",
-      );
+      setError("Run a new analysis before using tracks from changed sources.");
       return;
     }
+    setSelectionAction(action);
+    setError("");
+    setSavedSelection(null);
     try {
       if (view === "results") {
         const snapshots = await Promise.all(
@@ -487,21 +499,21 @@ export function LibraryDesk({
             .map((j) => readLibraryJob(j.id)),
         );
         if (snapshots.some((j) => j.stale))
-          throw new Error(
-            "Sources changed. Refresh the analysis before creating this playlist.",
-          );
+          throw new Error("Sources changed. Refresh the analysis before using this selection.");
+      }
+      const selectedPaths = Object.fromEntries(selection.map((track) => [track.id, paths[track.id]]));
+      const name = view === "results" && left ? left.name : selection.length === 1 ? selection[0].name : location?.current_name || "Library selection";
+      if (action === "curate") {
+        onCurate(selection, selectedPaths, name);
+      } else {
+        if (!root?.root_id) throw new Error("Reopen your music source before creating this playlist.");
+        setSavedSelection(await onCreatePlaylist(root.root_id, name, selection, selectedPaths));
       }
     } catch (e) {
-      setError(String(e));
-      return;
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSelectionAction(null);
     }
-    onDraft(
-      selection,
-      Object.fromEntries(
-        selection.flatMap((t) => (paths[t.id] ? [[t.id, paths[t.id]]] : [])),
-      ),
-      view === "results" && left ? left.name : "Library selection",
-    );
   }
   async function applyMeasurements(job: LibraryJob) {
     try {
@@ -520,7 +532,7 @@ export function LibraryDesk({
               ...value.playlist,
               tracks: value.playlist.tracks.map((track) => {
                 const result = fresh.results?.[track.id];
-                if (result?.status !== "complete" || !result.track)
+                if (!result?.track || !result.track.audio_features)
                   return track;
                 count++;
                 return {
@@ -638,7 +650,7 @@ export function LibraryDesk({
             >
               Jobs & results <span>{jobs.length}</span>
             </button>
-            <button aria-label="Advanced model tools" onClick={onTools}>
+            <button aria-label="Advanced model tools" onClick={() => onTools()}>
               <Sliders />
             </button>
           </div>
@@ -656,7 +668,7 @@ export function LibraryDesk({
             <table>
               <thead>
                 <tr>
-                  <th>Job name</th>
+                  <th>Analysis</th>
                   <th>Model</th>
                   <th>Progress</th>
                   <th>Status</th>
@@ -666,7 +678,14 @@ export function LibraryDesk({
               <tbody>
                 {jobs.map((job) => (
                   <tr key={job.id}>
-                    <td>{job.name}</td>
+                    <td>
+                      {job.name}
+                      {job.created_at && (
+                        <time className="desk-muted" dateTime={job.created_at}>
+                          {new Date(job.created_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+                        </time>
+                      )}
+                    </td>
                     <td>{names[job.backend]}</td>
                     <td>
                       {job.completed}/{job.total}
@@ -739,8 +758,7 @@ export function LibraryDesk({
                 </select>
               </label>
             )}
-            {(left.backend !== "essentia" ||
-              (combining && right?.backend !== "essentia")) && (
+            {(!measurementJob(left) || (combining && right && !measurementJob(right))) && (
               <label>
                 Top tracks
                 <input
@@ -778,7 +796,7 @@ export function LibraryDesk({
                   ))}
               </select>
             </label>
-            {combining && right && right.backend !== "essentia" && (
+            {combining && right && !measurementJob(right) && (
               <>
                 <select
                   aria-label="Second result score"
@@ -802,28 +820,35 @@ export function LibraryDesk({
                 </select>
               </>
             )}
-            {combining && right?.backend === "essentia" && (
+            {combining && measurementJob(right) && (
               <p className="desk-muted">
                 Available measurements are added by track identity; result
                 membership stays unchanged.
               </p>
             )}
-            {(left.backend === "essentia" ||
-              (combining && right?.backend === "essentia")) && (
+            {(measurementJob(left) || (combining && measurementJob(right))) && (
               <button
                 onClick={() =>
                   void applyMeasurements(
-                    left.backend === "essentia" ? left : right!,
+                    measurementJob(left) ? left : right!,
                   )
                 }
               >
                 Use measurements in library
               </button>
             )}
-            <p className="desk-muted">
-              Only available scores enter ranked results. Each model stays
-              separate; missing analysis is never treated as zero.
-            </p>
+            {left.backend === "full" ? (
+              <ul aria-label="Analysis coverage" className="desk-muted">
+                {["essentia", "local-mert", "local-muq-mulan", "local-clap"].map((id) => {
+                  const outcomes = Object.values(left.results ?? {}).map((row) => row.checks?.[id]);
+                  const ready = outcomes.filter((status) => status === "complete").length;
+                  const partial = outcomes.filter((status) => status === "partial").length;
+                  const unavailable = outcomes.filter((status) => status === "unavailable").length;
+                  const failed = outcomes.filter((status) => status === "failed").length;
+                  return <li key={id}>{names[id]} · {ready}/{left.total} ready{partial ? ` · ${partial} partial` : ""}{unavailable ? ` · ${unavailable} unavailable` : ""}{failed ? ` · ${failed} failed` : ""}</li>;
+                })}
+              </ul>
+            ) : <p className="desk-muted">Only available scores enter ranked results.</p>}
           </section>
         )}
         <div className="desk-search">
@@ -885,16 +910,27 @@ export function LibraryDesk({
               </button>
             )}
             <button
-              disabled={resultLoading || !selection.length}
-              onClick={draft}
+              disabled={resultLoading || Boolean(selectionAction) || !selection.length || selection.some(({ id }) => !paths[id])}
+              onClick={() => void useSelection("save")}
             >
-              Create playlist
+              {selectionAction === "save" ? "Saving playlist…" : "Create playlist"}
+            </button>
+            <button
+              disabled={resultLoading || Boolean(selectionAction) || !selection.length}
+              onClick={() => void useSelection("curate")}
+            >
+              Curate selection
+            </button>
+            <button type="button" disabled={resultLoading || !selection.length || selection.some(({ id }) => !paths[id])}
+              onClick={() => onTools(selection, Object.fromEntries(selection.map(({ id }) => [id, paths[id]])))}>
+              Send to Analysis tools
             </button>
             <button
               className="desk-primary"
               disabled={resultLoading || !selection.length}
               onClick={() => {
                 setComposer(!composer);
+                setBackend("full");
                 setReference(
                   previewTrack && selected.has(previewTrack.id)
                     ? previewTrack.id
@@ -906,23 +942,25 @@ export function LibraryDesk({
             </button>
           </div>
         </div>
+        {savedSelection && <div className="desk-notice flex flex-wrap items-center gap-3">
+          <span role="status">Saved “{savedSelection.name}” to My playlists.</span>
+          <button type="button" className="secondary-button" onClick={() => onViewPlaylist(savedSelection.id)}>View playlist</button>
+        </div>}
         {composer && (
           <section className="desk-composer" aria-label="New analysis job">
-            <div className="desk-form-grid">
-              <label>
-                Job name
-                <input
-                  value={jobName}
-                  onChange={(e) => setJobName(e.target.value)}
-                  maxLength={120}
-                />
-              </label>
+            {backend === "full" && <p>
+              Measure BPM, key, rhythm and mood with Essentia, and prepare MERT,
+              MuQ-MuLan and CLAP for similarity and text search. Just select audio files.
+            </p>}
+            <details open={backend !== "full" || undefined}>
+              <summary>Choose a specific analysis</summary>
               <label>
                 Model
                 <select
                   value={backend}
                   onChange={(e) => setBackend(e.target.value)}
                 >
+                  <option value="full">Full analysis · all models</option>
                   <option value="essentia">Essentia · measurements</option>
                   {capabilities.map((c) => (
                     <option key={c.id} value={c.id} disabled={!c.available}>
@@ -932,7 +970,7 @@ export function LibraryDesk({
                   ))}
                 </select>
               </label>
-            </div>
+            </details>
             {backend === "local-mert" ? (
               <label>
                 Reference song
@@ -947,7 +985,7 @@ export function LibraryDesk({
                   ))}
                 </select>
               </label>
-            ) : backend !== "essentia" ? (
+            ) : backend === "local-clap" || backend === "local-muq-mulan" ? (
               <label>
                 Descriptions · one per line
                 <textarea
@@ -956,22 +994,22 @@ export function LibraryDesk({
                   rows={3}
                 />
               </label>
-            ) : (
+            ) : backend === "essentia" ? (
               <p>
                 Measure tempo, key, rhythm and available mood models. Existing
                 analysis is reused.
               </p>
-            )}
+            ) : null}
             <p className="desk-muted">
               {selection.length} tracks · saved selection · small sequential
               batches · safe to navigate away
             </p>
             <button
               className="desk-primary"
-              disabled={submitting || !jobName.trim()}
+              disabled={submitting || !selection.length}
               onClick={() => void runJob()}
             >
-              {submitting ? "Saving…" : "Start job"}
+              {submitting ? "Saving…" : backend === "full" ? "Start full analysis" : "Start job"}
             </button>
             <button onClick={() => setComposer(false)}>Cancel</button>
           </section>
@@ -1098,7 +1136,7 @@ export function LibraryDesk({
                 )}
                 {combining &&
                   right &&
-                  right.backend !== "essentia" &&
+                  !measurementJob(right) &&
                   view === "results" && <th>{names[right.backend]} score</th>}
               </tr>
             </thead>
@@ -1144,12 +1182,14 @@ export function LibraryDesk({
                     </td>
                   ) : (
                     <td className="desk-muted">
-                      {t.audio_feature_provenance?.provider ?? "Not analyzed"}
+                      {view === "results" && left?.backend === "full"
+                        ? left.results?.[t.id]?.status ?? "Pending"
+                        : t.audio_feature_provenance?.provider ?? "Not analyzed"}
                     </td>
                   )}
                   {combining &&
                     right &&
-                    right.backend !== "essentia" &&
+                    !measurementJob(right) &&
                     view === "results" && (
                       <td>
                         {numeric(

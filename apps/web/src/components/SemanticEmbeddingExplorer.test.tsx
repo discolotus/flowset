@@ -59,7 +59,7 @@ it("explores cached embeddings without rerunning inference or exposing recipe ac
   expect(screen.getByText(/muq-mean-v1 · 3 dimensions/)).not.toBeNull();
   expect(screen.getByText(/Unavailable: Failed/)).not.toBeNull();
   expect(screen.queryByRole("button", { name: /promote/i })).toBeNull();
-  expect(screen.getByText(/never become playlist splits/)).not.toBeNull();
+  expect(screen.getByText(/Sound groups are for exploring tracks/)).not.toBeNull();
 
   await user.selectOptions(screen.getByLabelText("Cluster count"), "2");
   await waitFor(() => expect(screen.getByText("2 populated clusters")).not.toBeNull());

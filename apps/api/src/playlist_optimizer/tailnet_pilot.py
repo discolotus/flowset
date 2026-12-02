@@ -28,6 +28,7 @@ _READ_ROUTES = frozenset(
         "/api/v1/semantic/backends",
         "/api/v1/semantic/capabilities",
         "/api/v1/library-jobs",
+        "/api/v1/saved-playlists",
     }
 )
 _POST_ROUTES = frozenset(
@@ -40,9 +41,11 @@ _POST_ROUTES = frozenset(
         "/api/v1/semantic/rank",
         "/api/v1/semantic/reference-rank",
         "/api/v1/library-jobs",
+        "/api/v1/saved-playlists",
     }
 )
 _JOB_PATTERN = r"/api/v1/library-jobs/[\w-]+"
+_SAVED_PLAYLIST_PATTERN = r"/api/v1/saved-playlists/[0-9a-f-]{36}"
 _STATIC_RESPONSE_HEADERS = (
     "cache-control",
     "content-length",
@@ -59,6 +62,8 @@ def _accessible_api_route(method: str, path: str) -> bool:
         return (
             path in _POST_ROUTES or re.fullmatch(f"{_JOB_PATTERN}/(stop|resume)", path) is not None
         )
+    if method in {"PATCH", "DELETE"}:
+        return re.fullmatch(_SAVED_PLAYLIST_PATTERN, path) is not None
     return False
 
 
@@ -153,7 +158,7 @@ class TailnetPilot:
         if path.startswith("/api/"):
             trusted_origin = headers.getlist("origin") == [self.origin]
             if headers.get("sec-fetch-site") in {"cross-site", "same-site"} or (
-                method == "POST" and not trusted_origin
+                method in {"POST", "PATCH", "DELETE"} and not trusted_origin
             ):
                 response = JSONResponse({"detail": "Flowset requires a same-origin request."}, 403)
                 await response(scope, receive, send)
@@ -208,6 +213,7 @@ def create_app() -> TailnetPilot:
                 "FLOWSET_TAILNET_SEMANTIC_CACHE", str(data / "semantic.sqlite3")
             ),
             "FLOWSET_JOBS_PATH": str(data / "jobs.sqlite3"),
+            "FLOWSET_SAVED_PLAYLISTS_DB": str(data / "saved-playlists.sqlite3"),
             "SPOTIFY_CLIENT_ID": "",
         }
     )

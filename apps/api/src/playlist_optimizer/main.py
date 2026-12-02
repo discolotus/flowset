@@ -2,7 +2,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from playlist_optimizer import __version__
+from playlist_optimizer.api.dj_set_router import router as dj_set_router
 from playlist_optimizer.api.router import router
+from playlist_optimizer.api.saved_playlists import router as saved_playlists_router
 from playlist_optimizer.api.spotify_router import router as spotify_router
 from playlist_optimizer.config import get_settings
 from playlist_optimizer.library_jobs import router as jobs_router
@@ -22,7 +24,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(router)
+app.include_router(dj_set_router)
 app.include_router(jobs_router)
+app.include_router(saved_playlists_router)
 app.include_router(spotify_router)
 
 

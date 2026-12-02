@@ -23,10 +23,11 @@ function runLabel(run: SemanticExperimentRunV1): string {
   return `${run.query} · ${run.backend.display_name} · ${run.createdAt}`;
 }
 
-export function SemanticRunComparison({ runs, audioPaths, onPromote }: {
+export function SemanticRunComparison({ runs, audioPaths, onPromote, canPromote = true }: {
   runs: readonly SemanticExperimentRunV1[];
   audioPaths: Readonly<Record<string, string>>;
   onPromote: (promotion: SemanticPromotion, scoresByTrack: ReadonlyMap<string, Track["semantic_scores"]>) => boolean;
+  canPromote?: boolean;
 }) {
   const completedRuns = useMemo(() => runs.filter(({ status }) => status === "complete"), [runs]);
   const [leftRunId, setLeftRunId] = useState(completedRuns[0]?.id ?? "");
@@ -55,7 +56,7 @@ export function SemanticRunComparison({ runs, audioPaths, onPromote }: {
   function promoteWinner() {
     const run = winner === "left" ? left : right;
     const scoreKey = winner === "left" ? activeLeftScoreKey : activeRightScoreKey;
-    if (!run || !scoreKey || !comparison?.compatible || !comparison.coverage.paired || !Object.values(scopes).some(Boolean)) return;
+    if (!canPromote || !run || !scoreKey || !comparison?.compatible || !comparison.coverage.paired || !Object.values(scopes).some(Boolean)) return;
     const request = comparisonPromotion(run, scoreKey, scopes);
     const promoted = onPromote(request.promotion, request.scoresByTrack);
     setStatus(promoted ? `${winner === "left" ? "Left" : "Right"} score promoted. Source runs unchanged.` : "Promotion blocked because the selected source set changed.");
@@ -67,12 +68,12 @@ export function SemanticRunComparison({ runs, audioPaths, onPromote }: {
     <p className="mt-2 max-w-3xl text-sm text-mist/65">Compare recorded scores locally without rerunning inference. Correlation uses paired tracks only; missing scores remain visible.</p>
     {completedRuns.length < 2 ? <p role="status" className="mt-4 text-sm text-mist/60">Complete at least two Semantic Lab runs to compare them.</p> : <>
       <div className="mt-4 grid gap-4 md:grid-cols-2">
-        <fieldset className="rounded border border-line p-3"><legend>Pinned left</legend>
+        <fieldset className="min-w-0 rounded border border-line p-3"><legend>Pinned left</legend>
           <label className="mt-2 block text-xs">Run<select aria-label="Pinned left run" className="mt-1 w-full rounded border border-line bg-ink p-2" value={left?.id ?? ""} onChange={(event) => { setLeftRunId(event.target.value); setLeftScoreKey(""); }}>{completedRuns.map((run) => <option key={run.id} value={run.id}>{runLabel(run)}</option>)}</select></label>
           <label className="mt-2 block text-xs">Scalar score<select aria-label="Pinned left score" className="mt-1 w-full rounded border border-line bg-ink p-2" value={activeLeftScoreKey} onChange={(event) => setLeftScoreKey(event.target.value)}>{leftOptions.map((option) => <option key={option.key} value={option.key}>{option.label}</option>)}</select></label>
           {left && <p className="mt-2 text-[10px] text-mist/55">{left.backend.id} · {left.backend.model} · {left.trackSetFingerprint}</p>}
         </fieldset>
-        <fieldset className="rounded border border-line p-3"><legend>Pinned right</legend>
+        <fieldset className="min-w-0 rounded border border-line p-3"><legend>Pinned right</legend>
           <label className="mt-2 block text-xs">Run<select aria-label="Pinned right run" className="mt-1 w-full rounded border border-line bg-ink p-2" value={right?.id ?? ""} onChange={(event) => { setRightRunId(event.target.value); setRightScoreKey(""); }}>{completedRuns.map((run) => <option key={run.id} value={run.id}>{runLabel(run)}</option>)}</select></label>
           <label className="mt-2 block text-xs">Scalar score<select aria-label="Pinned right score" className="mt-1 w-full rounded border border-line bg-ink p-2" value={activeRightScoreKey} onChange={(event) => setRightScoreKey(event.target.value)}>{rightOptions.map((option) => <option key={option.key} value={option.key}>{option.label}</option>)}</select></label>
           {right && <p className="mt-2 text-[10px] text-mist/55">{right.backend.id} · {right.backend.model} · {right.trackSetFingerprint}</p>}
@@ -91,7 +92,8 @@ export function SemanticRunComparison({ runs, audioPaths, onPromote }: {
         </div>
         <div className="mt-3 overflow-auto"><table className="min-w-full text-left text-sm"><caption className="sr-only">Side-by-side scalar run comparison</caption><thead><tr><th>Track</th><th>Left score / rank</th><th>Right score / rank</th><th>Rank delta</th><th>Preview</th></tr></thead><tbody>{visibleRows.map((row) => <tr key={row.trackId} className="border-t border-line"><td className="py-3"><strong>{row.track.name}</strong><br/><span className="text-xs text-mist/60">{row.track.artist} · {row.track.album}</span></td><td>{row.leftScore == null ? "Missing" : `${row.leftScore.toFixed(4)} / ${row.leftRank}`}</td><td>{row.rightScore == null ? "Missing" : `${row.rightScore.toFixed(4)} / ${row.rightRank}`}</td><td>{row.rankDelta == null ? "—" : row.rankDelta.toFixed(2)}</td><td>{audioPaths[row.trackId] ? <audio aria-label={`Compare preview ${row.track.name}`} controls preload="none" src={localAudioPreviewUrl(audioPaths[row.trackId])} /> : "Unavailable"}</td></tr>)}</tbody></table></div>
         <div className="mt-5 rounded-xl border border-acid/20 bg-acid/[0.035] p-4"><fieldset><legend>Promote comparison winner</legend><div className="mt-2 flex gap-4"><label><input type="radio" name="comparison-winner" checked={winner === "left"} onChange={() => setWinner("left")} /> Left</label><label><input type="radio" name="comparison-winner" checked={winner === "right"} onChange={() => setWinner("right")} /> Right</label></div><div className="mt-3 flex flex-wrap gap-4">{ALL_SCOPES.map((scope) => <label key={scope} className="capitalize"><input type="checkbox" checked={scopes[scope]} onChange={(event) => setScopes((current) => ({ ...current, [scope]: event.target.checked }))} /> {scope === "sort" ? "ordering / sort" : scope}</label>)}</div></fieldset>
-          <button type="button" className="primary-button mt-3" disabled={!comparison.coverage.paired || !Object.values(scopes).some(Boolean)} onClick={promoteWinner}>Promote selected winner</button>
+          {!canPromote && <p className="mt-2 text-sm text-mist/70">Create a playlist draft in Find &amp; curate to apply this score.</p>}
+          <button type="button" className="primary-button mt-3" disabled={!canPromote || !comparison.coverage.paired || !Object.values(scopes).some(Boolean)} onClick={promoteWinner}>Promote selected winner</button>
           <p role="status" className="mt-2 text-xs text-mist/60">{status}</p>
         </div>
       </>}

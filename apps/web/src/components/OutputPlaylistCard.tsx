@@ -27,6 +27,8 @@ interface OutputPlaylistCardProps {
   sortParameter: SortParameter | null;
   sortDirection: SortDirection;
   onExport: (output: RecipeOutput) => Promise<PlaylistExportResult | void>;
+  onSavePlaylist?: () => Promise<{ id: string; name: string }>;
+  onViewPlaylist?: (id: string) => void;
   previewUrlForTrack?: (track: Track) => string | null | undefined;
   exportDisabled?: boolean;
   rowDensity?: RowDensity;
@@ -349,10 +351,15 @@ export function OutputPlaylistCard({
   sortParameter,
   sortDirection,
   onExport,
+  onSavePlaylist,
+  onViewPlaylist,
   previewUrlForTrack,
   exportDisabled = false,
   rowDensity = "comfortable",
 }: OutputPlaylistCardProps) {
+  const [savingPlaylist, setSavingPlaylist] = useState(false);
+  const [savedPlaylist, setSavedPlaylist] = useState<{ id: string; name: string } | null>(null);
+  const [saveError, setSaveError] = useState("");
   const [exportState, setExportState] = useState<
     | { status: "idle" }
     | { status: "saving" }
@@ -406,6 +413,20 @@ export function OutputPlaylistCard({
   );
   let runningPosition = 1;
 
+  async function savePlaylist() {
+    if (!onSavePlaylist || savingPlaylist || exportDisabled) return;
+    setSavingPlaylist(true);
+    setSavedPlaylist(null);
+    setSaveError("");
+    try {
+      setSavedPlaylist(await onSavePlaylist());
+    } catch (reason) {
+      setSaveError(reason instanceof Error ? reason.message : "Could not save this playlist.");
+    } finally {
+      setSavingPlaylist(false);
+    }
+  }
+
   const exportPlaylist = async () => {
     if (exportDisabled) return;
     setExportState({ status: "saving" });
@@ -455,6 +476,9 @@ export function OutputPlaylistCard({
           </div>
         </div>
         <div className="output-actions">
+          {onSavePlaylist && <button type="button" className="secondary-button min-h-11" disabled={exportDisabled || savingPlaylist} onClick={() => void savePlaylist()}>
+            {savingPlaylist ? "Saving playlist…" : "Save to My playlists"}
+          </button>}
           <label className="metric-inspector">
             <span>
               Inspect metric
@@ -495,6 +519,11 @@ export function OutputPlaylistCard({
               {exportState.message}
             </p>
           )}
+          {saveError && <p role="alert" className="export-feedback error">{saveError}</p>}
+          {savedPlaylist && <div className="flex flex-wrap items-center gap-2 text-xs text-acid">
+            <span role="status">Saved “{savedPlaylist.name}”.</span>
+            {onViewPlaylist && <button type="button" className="secondary-button" onClick={() => onViewPlaylist(savedPlaylist.id)}>View playlist</button>}
+          </div>}
         </div>
       </header>
       <div className="playlist-body">

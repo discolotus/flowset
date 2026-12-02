@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DemoPlaylist, RecipePreviewResponse, Track } from "./lib/types";
+import type { SavedPlaylist } from "./lib/savedPlaylists";
 import { WORKSPACE_STATE_STORAGE_KEY } from "./lib/workspaceState";
 
 vi.mock("./components/DistributionChart", () => ({
@@ -80,6 +81,7 @@ const demoPlaylists: DemoPlaylist[] = [
 const previewRequests: Array<Record<string, unknown>> = [];
 const playlistDiscoveryPaths: string[] = [];
 const localPlaylistImportRequests: Array<Record<string, unknown>> = [];
+let savedPlaylists: SavedPlaylist[] = [];
 const storageValues = new Map<string, string>();
 const testStorage: Storage = {
   get length() { return storageValues.size; },
@@ -172,6 +174,7 @@ beforeEach(() => {
   previewRequests.length = 0;
   playlistDiscoveryPaths.length = 0;
   localPlaylistImportRequests.length = 0;
+  savedPlaylists = [];
   storageValues.clear();
   vi.spyOn(window, "scrollTo").mockImplementation(() => Promise.resolve());
   Object.defineProperty(window, "localStorage", {
@@ -236,12 +239,33 @@ beforeEach(() => {
     }
     if (path.includes("/api/v1/local-library/folders")) {
       return jsonResponse({
+        root_id: "fictitious-root",
         root_name: "Music",
         current_path: "",
         current_name: "Music",
         parent_path: null,
         folders: [],
       });
+    }
+    if (path === "/api/v1/saved-playlists") {
+      if (init?.method === "POST") {
+        const saved = { ...JSON.parse(String(init.body)), audio_available: true, created_at: "2026-12-01T12:00:00Z" } as SavedPlaylist;
+        savedPlaylists.push(saved);
+        return jsonResponse(saved);
+      }
+      return jsonResponse(savedPlaylists);
+    }
+    if (path.startsWith("/api/v1/saved-playlists/")) {
+      const id = path.split("/").at(-1);
+      if (init?.method === "PATCH") {
+        const names = JSON.parse(String(init.body)) as { name: string };
+        savedPlaylists = savedPlaylists.map((playlist) => playlist.id === id ? { ...playlist, name: names.name } : playlist);
+        return jsonResponse(savedPlaylists.find((playlist) => playlist.id === id));
+      }
+      if (init?.method === "DELETE") {
+        savedPlaylists = savedPlaylists.filter((playlist) => playlist.id !== id);
+        return new Response(null, { status: 204 });
+      }
     }
     if (path.includes("/api/v1/local-library/playlists")) {
       playlistDiscoveryPaths.push(path);
@@ -293,7 +317,7 @@ afterEach(() => {
 });
 
 async function openFixtureWorkspace(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole("button", { name: "Find & build" }));
+  await user.click(await screen.findByRole("button", { name: "Find & curate" }));
   await user.selectOptions(screen.getByLabelText("Search in"), "sources");
   await screen.findByRole("button", { name: /Demo playlists/ });
   await user.click(screen.getByRole("button", { name: /Demo playlists/ }));
@@ -340,7 +364,7 @@ describe("App behavior", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByRole("button", { name: "Find & build" }));
+    await user.click(await screen.findByRole("button", { name: "Find & curate" }));
     expect(screen.getByLabelText("Search in")).toHaveProperty("value", "library");
     await screen.findByText("1 track in your local library");
     expect(screen.queryByRole("button", { name: "Playlist files" })).toBeNull();
@@ -364,13 +388,41 @@ describe("App behavior", () => {
 
     await user.click(screen.getByRole("button", { name: "Analysis tools" }));
     expect(await screen.findByRole("heading", { name: "Analysis tools" })).not.toBeNull();
-    expect(screen.getAllByText("Local CLAP").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Demo fixture").length).toBeGreaterThan(0);
 
-    await user.click(screen.getByRole("button", { name: "Find & build" }));
+    await user.click(screen.getByRole("button", { name: "Find & curate" }));
     expect(screen.getByLabelText("Combined source summary").textContent).toContain("2 sources");
     expect((screen.getByRole("textbox", { name: "Output name" }) as HTMLInputElement).value).toBe("Customized Audit Recipe");
     await user.click(screen.getByText("Advanced"));
     expect((screen.getByLabelText("Histogram bins") as HTMLSelectElement).value).toBe("12");
+  });
+
+  it("runs every Analysis tools mode with fictional tracks, without sending audio to a model", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Analysis tools" }));
+    await user.click(screen.getByRole("button", { name: "Demo tracks" }));
+    await screen.findByRole("group", { name: "Tracks to analyze (2)" });
+    await user.click(screen.getByRole("button", { name: "Clear track selection" }));
+    await user.type(screen.getByRole("searchbox", { name: "Find tracks" }), "Shared");
+    await user.click(screen.getByRole("button", { name: "Select all matches" }));
+    expect(screen.getByRole("group", { name: "Tracks to analyze (1)" })).toBeTruthy();
+    await user.clear(screen.getByRole("searchbox", { name: "Find tracks" }));
+    await user.click(screen.getByRole("button", { name: "Select all matches" }));
+    await user.click(screen.getByRole("button", { name: "Run prompt matrix" }));
+    await screen.findByText(/2 ranked · 0 unavailable/);
+    await user.click(screen.getByRole("button", { name: /^Compare with a track/ }));
+    await user.click(screen.getByRole("button", { name: "Inspect nearest neighbors" }));
+    await screen.findByRole("table", { name: "Nearest-neighbor results" });
+    await user.click(screen.getByRole("button", { name: /^Explore sound groups/ }));
+    await user.click(await screen.findByRole("button", { name: "Run embedding explorer" }));
+    await screen.findByText("Coverage 2/2");
+    await user.click(screen.getByRole("button", { name: /^Compare past searches/ }));
+    await screen.findByRole("table", { name: "Side-by-side scalar run comparison" });
+    await user.click(screen.getByRole("button", { name: "Promote selected winner" }));
+    await screen.findByText(/score promoted/);
+    const calls = vi.mocked(fetch).mock.calls.map(([input]) => String(input));
+    expect(calls.some((url) => /\/semantic\/(rank|reference|embeddings)/.test(url))).toBe(false);
   });
 
   it("hydrates bounded recent Semantic Lab history and selects an older run", async () => {
@@ -407,7 +459,7 @@ describe("App behavior", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByRole("button", { name: "Find & build" }));
+    await user.click(await screen.findByRole("button", { name: "Find & curate" }));
     await user.selectOptions(screen.getByLabelText("Search in"), "sources");
     const playlistFiles = await screen.findByRole("button", { name: "Playlist files" });
     expect(playlistFiles.getAttribute("aria-pressed")).toBe("false");
@@ -437,13 +489,29 @@ describe("App behavior", () => {
     expect(screen.getByLabelText("Combined source summary").textContent).toContain("1 sources");
     expect(screen.getAllByRole("checkbox", { name: /Main Set/ })).toHaveLength(2);
     expect(screen.getByRole("button", { name: /Search.*Music/ })).toBeTruthy();
+
+    await user.click(await screen.findByRole("button", { name: "Save to My playlists" }));
+    expect(savedPlaylists[0].tracks.map(({ track }) => track.id)).toEqual([localTrack.id]);
+    await user.click(await screen.findByRole("button", { name: "View playlist" }));
+    const saved = await screen.findByRole("list", { name: "Playlist tracks" });
+    expect(within(saved).getByText(localTrack.name)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Rename" }));
+    const name = screen.getByRole("textbox", { name: "Playlist name" });
+    await user.clear(name);
+    await user.type(name, "Saved fixture");
+    await user.click(screen.getByRole("button", { name: "Save name" }));
+    expect(await screen.findByRole("heading", { name: "Saved fixture" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /^Delete$/ }));
+    await user.click(screen.getByRole("button", { name: "Delete playlist" }));
+    expect(await screen.findByText(/Your playlists will appear here/)).toBeTruthy();
+    expect(savedPlaylists).toEqual([]);
   });
 
   it("keeps Lab inference isolated until explicit recipe promotion", async () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByRole("button", { name: "Find & build" }));
+    await user.click(await screen.findByRole("button", { name: "Find & curate" }));
     await user.selectOptions(screen.getByLabelText("Search in"), "sources");
     await user.click(await screen.findByRole("button", { name: "Playlist files" }));
     await user.click(await screen.findByRole("button", { name: /Search.*Music/ }));
@@ -563,7 +631,7 @@ describe("App behavior", () => {
       return jsonResponse(imported);
     }));
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Find & build" }));
+    await user.click(await screen.findByRole("button", { name: "Find & curate" }));
     await user.selectOptions(screen.getByLabelText("Search in"), "sources");
     await user.click(await screen.findByRole("button", { name: "Playlist files" }));
     await user.click(await screen.findByRole("button", { name: /Search.*Music/ }));

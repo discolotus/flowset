@@ -32,6 +32,8 @@ def main() -> None:
         require_on_volume(volume, data)
         require_on_volume(volume, args.semantic_cache or data / "semantic.sqlite3")
         require_on_volume(volume, data / "jobs.sqlite3")
+        require_on_volume(volume, data / "saved-playlists.sqlite3")
+        require_on_volume(volume, data / "dj-sets")
         if args.library_analysis is not None:
             require_on_volume(volume, args.library_analysis)
         set_external_runtime(volume, data)
@@ -71,6 +73,7 @@ def main() -> None:
             "FLOWSET_TAILNET_ORIGIN": origin,
             "HF_MODULES_CACHE": str(data / "hf-modules"),
             "NUMBA_CACHE_DIR": str(data / "numba"),
+            "DJ_SET_CACHE_PATH": str(data / "dj-sets"),
         }
     )
     os.environ.setdefault("OMP_NUM_THREADS", "4")
