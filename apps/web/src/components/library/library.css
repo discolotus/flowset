@@ -682,6 +682,15 @@
   }
   .desk-selection-end {
     width: 100%;
+    flex-wrap: wrap;
+  }
+  .desk-job-drawer > div {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .desk-job-drawer > div > span:first-child {
+    flex-basis: 100%;
+    overflow-wrap: anywhere;
   }
   .desk-tree {
     margin-bottom: 10px;
