@@ -18,7 +18,7 @@ export interface LibraryJob {
   audio_paths?: Record<string, string>;
   results?: Record<
     string,
-    { status: string; scores?: SemanticScore[]; track?: Track; error?: string }
+    { status: string; scores?: SemanticScore[]; track?: Track | null; error?: string; checks?: Record<string, string> }
   >;
 }
 export interface JobInput {

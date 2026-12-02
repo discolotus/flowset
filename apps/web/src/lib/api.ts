@@ -99,6 +99,7 @@ export async function request<T>(
       response.status,
     );
   }
+  if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
 
@@ -148,7 +149,7 @@ export function browseLocalLibrary(path = ""): Promise<LocalLibraryBrowseRespons
   return request<LocalLibraryBrowseResponse>(`/api/v1/local-library/folders?${query}`);
 }
 
-export async function readLocalCatalog(signal: AbortSignal, onProgress: (count: number) => void) {
+export async function readLocalCatalog(signal: AbortSignal, onProgress: (count: number, snapshot: { tracks: Track[]; audioPaths: Record<string, string> }) => void) {
   const response = await fetch(`${API_BASE_URL}/api/v1/local-library/catalog`, { signal });
   if (!response.ok || !response.body) {
     throw new Error(response.status === 503 ? "Choose a local music folder in Library." : "Could not read the music library.");
@@ -171,7 +172,7 @@ export async function readLocalCatalog(signal: AbortSignal, onProgress: (count: 
         Object.assign(audioPaths, batch.local_audio_paths);
         skipped = batch.skipped;
       }
-      if (lines.length) onProgress(tracks.length);
+      if (lines.length) onProgress(tracks.length, { tracks, audioPaths });
     }
   } finally {
     reader.releaseLock();

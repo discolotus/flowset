@@ -18,7 +18,9 @@ def pilot_client(tmp_path: Path, *, web_origin: str | None = None) -> TestClient
 
     (tmp_path / "assets").mkdir()
     (tmp_path / "index.html").write_text("<title>Flowset</title>")
-    api_app = Starlette(routes=[Route("/{path:path}", api, methods=["GET", "POST"])])
+    api_app = Starlette(
+        routes=[Route("/{path:path}", api, methods=["GET", "POST", "PATCH", "DELETE"])]
+    )
     pilot = TailnetPilot(
         api_app, tmp_path, login="owner@example.test", origin=_ORIGIN, web_origin=web_origin
     )
@@ -59,6 +61,21 @@ def test_analysis_requires_same_origin_and_host_controls_are_excluded(tmp_path):
         ).status_code
         == 403
     )
+
+
+def test_saved_playlist_mutations_require_owner_and_same_origin(tmp_path):
+    client = pilot_client(tmp_path)
+    collection = "/api/v1/saved-playlists"
+    detail = collection + "/123e4567-e89b-12d3-a456-426614174000"
+    headers = {**_OWNER_HEADER, "Origin": _ORIGIN}
+    assert client.get(collection, headers=_OWNER_HEADER).status_code == 200
+    assert client.post(collection, headers=headers).status_code == 200
+    for method in ("PATCH", "DELETE"):
+        assert client.request(method, detail, headers=_OWNER_HEADER).status_code == 403
+        assert client.request(method, detail, headers={"Origin": _ORIGIN}).status_code == 403
+        assert client.request(method, detail, headers=headers).status_code == 200
+        outside = client.request(method, "/api/v1/library-jobs/123", headers=headers)
+        assert outside.status_code == 404
 
 
 def test_static_web_server_stays_behind_auth_and_falls_back(monkeypatch, tmp_path):

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { extractSemanticEmbeddings, localAudioPreviewUrl } from "../lib/api";
+import { demoEmbeddings } from "../lib/semantic/demoAnalysis";
 import {
   analyzeEmbeddingSpace,
   cosineNeighbors,
@@ -18,10 +19,11 @@ function axisPosition(value: number, minimum: number, maximum: number, start: nu
   return maximum === minimum ? start + size / 2 : start + ((value - minimum) / (maximum - minimum)) * size;
 }
 
-export function SemanticEmbeddingExplorer({ tracks, audioPaths, backends }: {
+export function SemanticEmbeddingExplorer({ tracks, audioPaths, backends, demo = false }: {
   tracks: readonly Track[];
   audioPaths: Record<string, string>;
   backends: readonly SemanticBackendCapabilities[];
+  demo?: boolean;
 }) {
   const embeddingBackends = backends.filter(({ capabilities }) =>
     capabilities.includes("embedding_extraction"));
@@ -91,7 +93,7 @@ export function SemanticEmbeddingExplorer({ tracks, audioPaths, backends }: {
     setBusy(true);
     setResponse(null);
     try {
-      const next = await extractSemanticEmbeddings({
+      const next = demo ? demoEmbeddings(tracks) : await extractSemanticEmbeddings({
         backend,
         audioPaths: Object.fromEntries(tracks.map(({ id }) => [id, audioPaths[id]])),
       });
@@ -112,7 +114,7 @@ export function SemanticEmbeddingExplorer({ tracks, audioPaths, backends }: {
       <div>
         <p className="eyebrow">Embedding space</p>
         <h2 id="embedding-explorer-heading" className="mt-1 font-display text-xl font-semibold">Neighborhood & cluster explorer</h2>
-        <p className="mt-2 max-w-3xl text-xs text-mist/60">Cached local embeddings power deterministic cosine neighbors, PCA coordinates, and normalized-vector clusters. Clusters are exploratory and never become playlist splits or recipe state.</p>
+        <p className="mt-2 max-w-3xl text-xs text-mist/60">{demo ? "Group fictional tracks by their sample features and inspect their nearest neighbors." : "Group selected tracks by their audio embeddings and inspect their nearest neighbors."}</p>
       </div>
       {response && <div className="text-right font-mono text-[10px] text-mist/50">
         <p>{response.backend.id} · {response.backend.model}</p>
@@ -138,7 +140,7 @@ export function SemanticEmbeddingExplorer({ tracks, audioPaths, backends }: {
       <div className="mt-5 flex flex-wrap gap-3 text-xs">
         <span className="rounded-full border border-line px-3 py-1">Coverage {analysis.completeCount}/{analysis.requestedCount}</span>
         <span className="rounded-full border border-line px-3 py-1">{analysis.clusterCount} populated clusters</span>
-        <span className="rounded-full border border-line px-3 py-1">Cache {response.cache.hits} hits · {response.cache.misses} misses · {response.cache.deduplicated} shared</span>
+        {!demo && <span className="rounded-full border border-line px-3 py-1">Cache {response.cache.hits} hits · {response.cache.misses} misses · {response.cache.deduplicated} shared</span>}
       </div>
       <p className="mt-2 font-mono text-[10px] text-mist/45">Centered Gram PCA · 64 deterministic iterations · cosine neighbors · normalized-vector k-means k={clusterCount} · bounded to 100 tracks</p>
       <label className="mt-4 block max-w-sm">Reference track
@@ -193,6 +195,7 @@ export function SemanticEmbeddingExplorer({ tracks, audioPaths, backends }: {
         </aside>
       </div>
       {analysis.failedTrackIds.length > 0 && <div className="mt-4 rounded-lg border border-amber-300/25 p-3 text-xs text-amber-100" role="alert"><strong>Partial embedding coverage</strong><p className="mt-1">Unavailable: {analysis.failedTrackIds.map((trackId) => metadata.get(trackId)?.name ?? trackId).join(", ")}. These tracks are excluded from projection, clusters, and neighbors.</p></div>}
+      <p className="mt-4 text-xs text-mist/60">Sound groups are for exploring tracks. Your playlists stay as they are.</p>
     </>}
   </section>;
 }

@@ -222,7 +222,7 @@ class LocalLibraryBrowser:
         if current != self._music_root:
             parent_path = self._relative_path(current.parent)
         return LocalLibraryBrowseResponse(
-            root_id=sha256(str(self._music_root).encode()).hexdigest()[:24],
+            root_id=local_library_root_id(self._music_root),
             root_name=self._music_root.name,
             current_path=current_path,
             current_name=current.name,
@@ -549,7 +549,7 @@ class LocalPlaylistImporter:
 
 def _make_local_track(relative_path: str, metadata: LocalTrackMetadata) -> Track:
     return Track(
-        id=_stable_id("local-track", relative_path),
+        id=local_library_track_id(relative_path),
         name=metadata.name,
         artist=metadata.artist,
         album=metadata.album,
@@ -557,6 +557,14 @@ def _make_local_track(relative_path: str, metadata: LocalTrackMetadata) -> Track
         isrc=metadata.isrc,
         release_year=metadata.release_year,
     )
+
+
+def local_library_root_id(root: Path) -> str:
+    return sha256(str(root.resolve()).encode()).hexdigest()[:24]
+
+
+def local_library_track_id(relative_path: str) -> str:
+    return _stable_id("local-track", relative_path)
 
 
 def read_local_track_metadata(path: Path) -> LocalTrackMetadata:

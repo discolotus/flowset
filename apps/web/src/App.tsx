@@ -28,6 +28,7 @@ import { SourcePlaylistPicker } from "./components/SourcePlaylistPicker";
 import { ExportDialog } from "./components/ExportDialog";
 import { LibraryDesk } from "./components/library/LibraryDesk";
 import { SemanticLab } from "./pages/SemanticLab";
+import { exampleDemoRuns } from "./lib/semantic/demoAnalysis";
 import { fingerprintTrackIds } from "./lib/semantic/runs";
 import {
   browseLocalLibrary,
@@ -98,6 +99,8 @@ import {
   type SplitFactorChanges,
 } from "./lib/factorGrid";
 import { readRowDensity, saveRowDensity, type RowDensity } from "./lib/rowDensity";
+import { createSavedPlaylist } from "./lib/savedPlaylists";
+import { SavedPlaylists } from "./pages/SavedPlaylists";
 import { LatestRequestGuard } from "./lib/latestRequest";
 import {
   WORKSPACE_STATE_STORAGE_KEY,
@@ -131,6 +134,7 @@ import type {
 import type { SemanticExperimentRunV1, SemanticPromotion } from "./lib/semantic/types";
 
 const Learning = lazy(() => import("./pages/Learning").then((module) => ({ default: module.Learning })));
+const DjSets = lazy(() => import("./pages/DjSets").then((module) => ({ default: module.DjSets })));
 
 export function mergeSemanticScores(existing: SemanticScore[] = [], incoming: SemanticScore[] = []): SemanticScore[] {
   const merged = new Map(existing.map((score) => [score.key, score]));
@@ -355,10 +359,12 @@ export default function App() {
     }
   })();
   const [sourceMode, setSourceMode] = useState<"local" | "demo">("local");
-  const [workspaceMode, setWorkspaceMode] = useState<"library" | "builder" | "semantic-lab" | "learning">(() => {
+  const [workspaceMode, setWorkspaceMode] = useState<"library" | "playlists" | "builder" | "semantic-lab" | "learning" | "dj-sets">(() => {
     if (window.location.hash === "#learn") return "learning";
-    return "library";
+    if (window.location.hash === "#playlists") return "playlists";
+    return window.location.hash === "#dj-sets" ? "dj-sets" : "library";
   });
+  const [selectedSavedPlaylistId, setSelectedSavedPlaylistId] = useState<string | null>(null);
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [workspaceMode]);
@@ -366,6 +372,9 @@ export default function App() {
   const [discoveryReference, setDiscoveryReference] = useState<{ track: Track; request: number }>();
   const [libraryMeasurements, setLibraryMeasurements] = useState<readonly Track[]>([]);
   const [catalog, setCatalog] = useState<(Awaited<ReturnType<typeof readLocalCatalog>> & { root: string }) | null>(null);
+  const [partialCatalog, setPartialCatalog] = useState<{ root: string; tracks: Track[]; audioPaths: Record<string, string> } | null>(null);
+  const [analysisSelection, setAnalysisSelection] = useState<{ tracks: Track[]; audioPaths: Record<string, string> } | null>(null);
+  const [demoAnalysisRuns, setDemoAnalysisRuns] = useState<readonly SemanticExperimentRunV1[] | null>(null);
   const [catalogProgress, setCatalogProgress] = useState(0);
   const [catalogError, setCatalogError] = useState("");
   const [catalogRefresh, setCatalogRefresh] = useState(0);
@@ -586,18 +595,26 @@ export default function App() {
     setSemanticScoreKeys({ distribution: key, split: null, subgroup: null, sort: key });
   }, [selectedIds, sourceMode]);
 
-  const catalogRoot = library?.root_id ?? folderBrowser?.root_id ?? "configured-root";
+  const libraryRootId = library?.root_id ?? folderBrowser?.root_id;
+  const catalogRoot = libraryRootId ?? "configured-root";
   const liveCatalog = catalog?.root === catalogRoot ? catalog : null;
   const needsCatalog = sourceMode === "local" && (
-    (workspaceMode === "builder" && discoveryScope === "library") || workspaceMode === "semantic-lab"
+    (workspaceMode === "builder" && discoveryScope === "library") || (workspaceMode === "semantic-lab" && !analysisSelection)
   );
   useEffect(() => {
     if (!needsCatalog || liveCatalog) return;
     const controller = new AbortController();
     setCatalogError("");
     setCatalogProgress(0);
-    readLocalCatalog(controller.signal, (count) => {
-      if (!controller.signal.aborted) setCatalogProgress(count);
+    setPartialCatalog(null);
+    let lastSnapshot = -Infinity;
+    readLocalCatalog(controller.signal, (count, snapshot) => {
+      if (controller.signal.aborted) return;
+      setCatalogProgress(count);
+      if (snapshot && performance.now() - lastSnapshot >= 1000) {
+        lastSnapshot = performance.now();
+        setPartialCatalog({ root: catalogRoot, tracks: [...snapshot.tracks], audioPaths: { ...snapshot.audioPaths } });
+      }
     }).then((result) => {
       if (!controller.signal.aborted) setCatalog({ ...result, root: catalogRoot });
     }).catch((reason: unknown) => {
@@ -617,6 +634,8 @@ export default function App() {
     [selectedPlaylists],
   );
   const uniqueTracks = useMemo(() => deduplicateTracks(selectedPlaylists), [selectedPlaylists]);
+  const demoTracks = useMemo(() => deduplicateTracks(demoPlaylists), [demoPlaylists]);
+  const sampleRuns = useMemo(() => exampleDemoRuns(demoTracks), [demoTracks]);
   const selectedAudioPaths = useMemo(() => Object.fromEntries(
     uniqueTracks.flatMap((track) => localAudioPaths[track.id] ? [[track.id, localAudioPaths[track.id]]] : []),
   ), [localAudioPaths, uniqueTracks]);
@@ -698,14 +717,15 @@ export default function App() {
     promotion: SemanticPromotion,
     scoresByTrack: ReadonlyMap<string, Track["semantic_scores"]>,
   ): boolean => {
-    const run = semanticRuns.find(({ id }) => id === promotion.runId);
+    const demo = sourceMode === "demo";
+    const run = (demo ? demoAnalysisRuns ?? sampleRuns : semanticRuns).find(({ id }) => id === promotion.runId);
     const hasPromotableScores = [...scoresByTrack.values()].some((scores) =>
       scores?.some(({ key }) => key === promotion.scoreKey),
     );
-    if (!run || !hasPromotableScores || run.sourceTrackSetFingerprint !== fingerprintTrackIds(uniqueTracks.map(({ id }) => id))) {
+    if (!run || !hasPromotableScores || run.sourceTrackSetFingerprint !== fingerprintTrackIds((demo ? demoTracks : uniqueTracks).map(({ id }) => id))) {
       return false;
     }
-    setLocalPlaylists((current) => current.map((playlist) => ({
+    (demo ? setDemoPlaylists : setLocalPlaylists)((current) => current.map((playlist) => ({
       ...playlist,
       tracks: playlist.tracks.map((track) => scoresByTrack.has(track.id)
         ? { ...track, semantic_scores: mergeSemanticScores(track.semantic_scores, scoresByTrack.get(track.id) ?? []) }
@@ -1196,6 +1216,27 @@ export default function App() {
     setError(null);
   };
 
+  function showSavedPlaylists(id: string | null = null) {
+    setSelectedSavedPlaylistId(id);
+    setWorkspaceMode("playlists");
+  }
+
+  function curateTracks(tracks: Track[], paths: Record<string, string>, name: string) {
+    const playlist = { id: `curation-${crypto.randomUUID()}`, name, tracks, description: "Curation draft" };
+    setSourceMode("local");
+    setDiscoveryScope("sources");
+    setDiscoveryReference(undefined);
+    setLocalPlaylists((current) => [...current.filter(({ id }) => !id.startsWith("curation-")), playlist]);
+    setSelectedIds(new Set([playlist.id]));
+    setLocalAudioPaths((current) => ({ ...current, ...paths }));
+    setRecipeName(name);
+    setSplitEnabled(false);
+    setSubgroupEnabled(false);
+    setSortEnabled(false);
+    setSemanticScoreKeys({ distribution: null, split: null, subgroup: null, sort: null });
+    setWorkspaceMode("builder");
+  }
+
   const chooseLibrary = () => {
     if (!folderBrowser) return;
     setLibrary(folderBrowser);
@@ -1592,50 +1633,59 @@ export default function App() {
           <div className="flex w-full min-w-0 items-center gap-4 sm:w-auto">
             <div role="group" aria-label="Workspace" className="source-mode-tabs workspace-tabs">
               <button type="button" className={workspaceMode === "library" ? "active" : ""} aria-pressed={workspaceMode === "library"} onClick={() => setWorkspaceMode("library")}>Library</button>
-              <button type="button" className={workspaceMode === "builder" ? "active" : ""} aria-pressed={workspaceMode === "builder"} onClick={() => setWorkspaceMode("builder")}>Find &amp; build</button>
+              <button type="button" className={workspaceMode === "playlists" ? "active" : ""} aria-pressed={workspaceMode === "playlists"} onClick={() => showSavedPlaylists()}>My playlists</button>
+              <button type="button" className={workspaceMode === "builder" ? "active" : ""} aria-pressed={workspaceMode === "builder"} onClick={() => setWorkspaceMode("builder")}>Find &amp; curate</button>
               <button type="button" className={workspaceMode === "semantic-lab" ? "active" : ""} aria-pressed={workspaceMode === "semantic-lab"} onClick={() => setWorkspaceMode("semantic-lab")}>Analysis tools</button>
+              <button type="button" className={workspaceMode === "dj-sets" ? "active" : ""} aria-pressed={workspaceMode === "dj-sets"} onClick={() => setWorkspaceMode("dj-sets")}>DJ sets</button>
               <button type="button" className={workspaceMode === "learning" ? "active" : ""} aria-pressed={workspaceMode === "learning"} onClick={() => setWorkspaceMode("learning")}>Learn</button>
             </div>
             <span className="hidden text-[10px] uppercase tracking-[0.16em] text-acid/65 sm:block">
-              {sourceMode === "local" ? "Local library workspace" : "Fixture workspace"}
+              {workspaceMode === "dj-sets" ? "DJ set analysis" : sourceMode === "local" ? "Local library workspace" : "Fixture workspace"}
             </span>
           </div>
         </nav>
       </header>
 
-      <LibraryDesk key={libraryRootPath ?? "initial-library"} visible={workspaceMode === "library"} onTools={() => setWorkspaceMode("semantic-lab")}
+      <LibraryDesk key={libraryRootPath ?? "initial-library"} visible={workspaceMode === "library"} onTools={(tracks, audioPaths) => {
+        setAnalysisSelection(tracks && audioPaths ? { tracks, audioPaths } : null);
+        setSourceMode("local");
+        setWorkspaceMode("semantic-lab");
+      }}
         onLoadedTracksChange={setLibraryMeasurements}
         onFindSimilar={(track) => {
           setSourceMode("local");
           setDiscoveryScope("library");
           setDiscoveryReference((current) => ({ track, request: (current?.request ?? 0) + 1 }));
           setWorkspaceMode("builder");
-        }} onDraft={(tracks, paths, name) => {
-        const playlist = { id: `library-draft-${Date.now()}`, name, tracks, description: "Library selection · draft" };
-        setSourceMode("local");
-        setDiscoveryScope("sources");
-        setDiscoveryReference(undefined);
-        setLocalPlaylists(current => [...current, playlist]);
-        setSelectedIds(new Set([playlist.id]));
-        setLocalAudioPaths(current => ({ ...current, ...paths }));
-        setRecipeName(name);
-        setSplitEnabled(false); setSubgroupEnabled(false); setSortEnabled(false);
-        setSemanticScoreKeys({ distribution: null, split: null, subgroup: null, sort: null });
-        setWorkspaceMode("builder");
-      }} />
+        }}
+        onCurate={curateTracks}
+        onCreatePlaylist={createSavedPlaylist}
+        onViewPlaylist={showSavedPlaylists}
+      />
       <main id="workspace" hidden={workspaceMode === "library"} className="mx-auto max-w-[1480px] px-5 pb-16 pt-9 lg:px-8 lg:pt-12">
-        {workspaceMode === "learning" ? (
+        {workspaceMode === "playlists" ? (
+          <SavedPlaylists key={selectedSavedPlaylistId ?? "all"} initialId={selectedSavedPlaylistId} onBrowse={() => setWorkspaceMode("library")}
+            onCurate={(playlist) => curateTracks(playlist.tracks.map(({ track }) => track), Object.fromEntries(playlist.tracks.map(({ track, path }) => [track.id, path])), playlist.name)} />
+        ) : workspaceMode === "dj-sets" ? (
+          <Suspense fallback={<p role="status">Opening DJ set tools…</p>}><DjSets /></Suspense>
+        ) : workspaceMode === "learning" ? (
           <Suspense fallback={<p role="status">Opening the learning studio…</p>}>
             <Learning tracks={uniqueTracks} audioPaths={selectedAudioPaths} onOpenBuilder={() => setWorkspaceMode("builder")} onOpenLab={() => setWorkspaceMode("semantic-lab")} />
           </Suspense>
         ) : workspaceMode === "semantic-lab" ? (
           <SemanticLab
-            tracks={uniqueTracks.length && sourceMode === "local" ? uniqueTracks : catalogTracks}
-            audioPaths={uniqueTracks.length && sourceMode === "local" ? selectedAudioPaths : liveCatalog?.audioPaths ?? {}}
-            runs={semanticRuns}
-            onRunsChange={changeSemanticRuns}
+            key={sourceMode}
+            demo={sourceMode === "demo"}
+            tracks={sourceMode === "demo" ? demoTracks : analysisSelection?.tracks ?? (uniqueTracks.length ? uniqueTracks : liveCatalog ? catalogTracks : partialCatalog?.root === catalogRoot ? partialCatalog.tracks : [])}
+            audioPaths={sourceMode === "demo" ? {} : analysisSelection?.audioPaths ?? (uniqueTracks.length ? selectedAudioPaths : liveCatalog?.audioPaths ?? (partialCatalog?.root === catalogRoot ? partialCatalog.audioPaths : {}))}
+            runs={sourceMode === "demo" ? demoAnalysisRuns ?? sampleRuns : semanticRuns}
+            onRunsChange={sourceMode === "demo" ? setDemoAnalysisRuns : changeSemanticRuns}
             onPromote={promoteSemanticRun}
-            hasDraft={sourceMode === "local" && uniqueTracks.length > 0}
+            hasDraft={sourceMode === "demo" ? demoTracks.length > 0 : !analysisSelection && uniqueTracks.length > 0}
+            preselectTracks={Boolean(analysisSelection) || uniqueTracks.length > 0 || sourceMode === "demo"}
+            catalogStatus={sourceMode === "local" && !analysisSelection && !uniqueTracks.length && !liveCatalog ? { count: catalogProgress, error: catalogError, retry: () => setCatalogRefresh((value) => value + 1) } : undefined}
+            onBrowseLibrary={() => setWorkspaceMode("library")}
+            onSelectSource={(mode) => { setAnalysisSelection(null); chooseSourceMode(mode); }}
             onOpenDiscovery={() => { setDiscoveryScope("library"); setSourceMode("local"); setWorkspaceMode("builder"); }}
           />
         ) : <>
@@ -1875,7 +1925,7 @@ export default function App() {
               <RecipeStep
                 number="1"
                 title="Split by factor grid"
-                description="Create a playlist for every populated combination of up to three factors."
+                description="Preview a playlist for every populated combination of up to three factors."
                 enabled={splitEnabled}
                 onToggle={() => setSplitEnabled((value) => !value)}
               >
@@ -2044,6 +2094,10 @@ export default function App() {
                       sortDirection={sortDirection}
                       rowDensity={rowDensity}
                       exportDisabled={previewing}
+                      onSavePlaylist={sourceMode === "local" && libraryRootId && output.tracks.every(({ id }) => localAudioPaths[id])
+                        ? () => createSavedPlaylist(libraryRootId, output.name, output.tracks, localAudioPaths)
+                        : undefined}
+                      onViewPlaylist={showSavedPlaylists}
                       previewUrlForTrack={(track) => {
                         const path = localAudioPaths[track.id];
                         return path ? localAudioPreviewUrl(path) : null;
@@ -2101,7 +2155,9 @@ export default function App() {
       <footer style={workspaceMode === "library" ? {display:"none"} : undefined} className="mx-auto flex max-w-[1480px] flex-col justify-between gap-3 border-t border-line px-5 py-7 text-[11px] text-mist/45 sm:flex-row lg:px-8">
         <span>Flowset · V0.2 organization pipeline</span>
         <span>
-          Source playlists remain read-only · {sourceMode === "demo"
+          Source playlists remain read-only · {workspaceMode === "dj-sets"
+            ? "Shazam recognition · local model measurements"
+            : sourceMode === "demo"
             ? "fictional fixture measurements"
             : `${featureProviders.find(({ id }) => id === featureProvider)?.display_name ?? featureProvider} selected`}
         </span>

@@ -273,7 +273,53 @@ separate `all_spaces: true` selector. Optional orphan-location cleanup defaults 
 also runs SQLite `VACUUM` after deletion. If the cache changes after preview, confirmation fails
 and a new preview is required.
 
+## DJ set discovery and comparisons
+
+Open **DJ sets** to inspect a public YouTube set, identify song candidates, and compare consecutive
+passages with the configured local models. The supplied HÖR/Josi Miller link is prefilled as a
+starting point. **Read public tracklist** retrieves only metadata. Audio download, external Shazam
+fingerprint recognition, and local model inference are separately disclosed controls.
+
+Install `yt-dlp`, `ffmpeg`, and `ffprobe` (for example, `brew install yt-dlp ffmpeg` on macOS), then:
+
+```bash
+make setup-dj-sets
+```
+
+This creates a separate Python 3.12 recognition environment because ShazamIO and CLAP require
+different NumPy versions. It does not replace the model runtime. Installed desktop builds can point
+`DJ_SET_RECOGNITION_PYTHON` to that environment's absolute `bin/python` path. Existing semantic and
+Essentia setup still controls which models are available.
+
+Recently ended streams must finish YouTube's archive processing before download. **Read public
+tracklist** checks readiness; **Recheck archive** refreshes it without fetching audio. A complete
+local recording bypasses this wait. Downloaded duration must still agree with the advertised set.
+
+Recognition requests run at least five seconds apart. A Shazam rate limit stops the scan and
+persists a cooldown across API restarts (the provider's Retry-After, or ten minutes if absent).
+Successful responses are cached by exact excerpt content, including no-match responses, so a
+repeat scan can reuse work. The cache retains no audio and keeps at most 2,000 results; positive
+matches expire after seven days, no-matches after one day. Local models remain usable during a
+recognition cooldown with identification turned off.
+
+A timestamped tracklist or a library-relative local recording can be supplied under analysis
+settings. Recognition keeps unknown passages, repeated song occurrences, and sample timestamps;
+it does not claim exact song boundaries or calibrated confidence. The report includes all Essentia
+measurements, CLAP/MuQ-MuLan description scores, MERT/CLAP/MuQ embeddings, and adjacent BPM, Camelot,
+scalar-delta, and cosine-similarity comparisons. These describe excerpts of the mixed set, not the
+full original tracks, beat alignment, or crossfade quality. Missing models stay unavailable.
+
+Jobs continue across browser navigation. Reports persist under `DJ_SET_CACHE_PATH`, can be reopened,
+and can be downloaded as JSON with complete vectors and provenance. Temporary audio is cleaned up
+when the job exits; an API restart retains partial results as interrupted. Source playlists remain
+untouched. See [ADR 0013](docs/decisions/0013-dj-set-evidence-and-comparison.md).
+
 ## Local folders and playlist files
+
+Use **Create playlist** in Library to save the selected tracks in **My playlists**. From there,
+inspect and preview tracks, rename or delete a playlist, or open a copy in **Find & curate**.
+Save a curated output explicitly from its preview. The Tailnet service stores these lists in its
+configured external state directory so browsers on the private site share them.
 
 The frontend defaults to a local-source workspace when `ESSENTIA_AUDIO_ROOT` is available. It
 offers two read-only sourcing methods. Folder playlists expose the chosen library's immediate

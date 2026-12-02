@@ -5,7 +5,7 @@ import os
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from functools import lru_cache
 from hashlib import sha256
@@ -19,6 +19,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 
 from playlist_optimizer.api.router import (
+    _cached_backend_embeddings,
     _require_loopback,
     _resolve_semantic_paths,
     rank_semantic_audio,
@@ -26,6 +27,11 @@ from playlist_optimizer.api.router import (
 )
 from playlist_optimizer.config import get_settings
 from playlist_optimizer.inference_gate import inference_slot
+from playlist_optimizer.library_measurements import (
+    open_library_analysis,
+    overlay_library_measurements,
+    save_library_measurements,
+)
 from playlist_optimizer.models import (
     AudioFeatureResolutionRequest,
     SemanticRankRequest,
@@ -35,14 +41,17 @@ from playlist_optimizer.models import (
 from playlist_optimizer.providers import get_audio_feature_provider_registry
 from playlist_optimizer.semantic import get_semantic_backend, get_semantic_registry
 from playlist_optimizer.semantic_embedding_cache import (
+    EmbeddingInferenceCache,
     get_semantic_embedding_cache,
     semantic_library_id,
 )
 
+FULL_ANALYSIS_BACKENDS = ("essentia", "local-mert", "local-muq-mulan", "local-clap")
+
 
 class JobInput(BaseModel):
     name: str = Field(min_length=1, max_length=120)
-    backend: Literal["local-clap", "local-muq-mulan", "local-mert", "essentia"]
+    backend: Literal["full", "local-clap", "local-muq-mulan", "local-mert", "essentia"]
     tracks: list[Track] = Field(min_length=1, max_length=5000)
     audio_paths: dict[str, str]
     labels: list[str] = Field(default_factory=list, max_length=20)
@@ -53,6 +62,8 @@ class JobInput(BaseModel):
         ids = [t.id for t in self.tracks]
         if len(set(ids)) != len(ids) or set(ids) != set(self.audio_paths):
             raise ValueError("Every selected track needs a unique ID and local audio path.")
+        if self.backend == "full" and (self.labels or self.reference_id is not None):
+            raise ValueError("Full analysis uses only the selected audio files.")
         if self.backend == "local-mert" and self.reference_id not in self.audio_paths:
             raise ValueError("Select a reference from the job tracks.")
         if self.backend in ("local-clap", "local-muq-mulan"):
@@ -76,6 +87,8 @@ def identity(payload):
 
 
 def model_identity(backend):
+    if backend == "full":
+        return json.dumps({item: available_model_identity(item) for item in FULL_ANALYSIS_BACKENDS})
     if backend == "essentia":
         settings = get_settings()
         model_dir = settings.essentia_model_dir
@@ -103,7 +116,111 @@ def model_identity(backend):
     return caps.model + ("|" + representation.model_dump_json() if representation else "")
 
 
+def available_model_identity(backend: str) -> str | None:
+    try:
+        return model_identity(backend)
+    except (HTTPException, OSError):
+        return None
+
+
+@lru_cache
+def full_analysis_embedding_cache() -> EmbeddingInferenceCache:
+    cache = get_semantic_embedding_cache()
+    return EmbeddingInferenceCache(cache.capacity, cache.persistent, require_persistence=True)
+
+
+def measure_full_analysis_track(job, track_id, path, revision):
+    settings = get_settings()
+    relative = job["audio_paths"][track_id]
+    # Clear snapshot features before looking up measurements for the current audio and model.
+    track = next(Track.model_validate(row) for row in job["tracks"] if row["id"] == track_id)
+    track.audio_features = None
+    track.audio_feature_provenance = None
+    database = settings.flowset_library_analysis_db
+    if database is not None:
+        with closing(open_library_analysis(database)) as db:
+            track = overlay_library_measurements(
+                db, job["root_id"], path, relative, track, revision=revision
+            )
+        if track.audio_features is not None:
+            return track, "complete"
+    result = get_audio_feature_provider_registry().resolve(
+        AudioFeatureResolutionRequest(
+            provider="essentia",
+            tracks=[track],
+            local_audio_paths={track_id: relative},
+        )
+    )
+    measured = result.tracks[0]
+    features = measured.audio_features
+    if features is None or measured.audio_feature_provenance is None:
+        return None, "unavailable" if result.status == "unavailable" else "failed"
+    mood_fields = ("arousal", "valence", "aggressiveness", "party", "relaxed")
+    status = (
+        "complete"
+        if all(getattr(features, field) is not None for field in mood_fields)
+        else "partial"
+    )
+    stat = path.stat()
+    if [stat.st_size, stat.st_mtime_ns] != job["fingerprints"][track_id]:
+        raise ValueError("Audio changed during analysis.")
+    if database is not None:
+        with closing(open_library_analysis(database)) as db:
+            save_library_measurements(
+                db,
+                job["root_id"],
+                relative,
+                revision,
+                job["fingerprints"][track_id],
+                status,
+                measured,
+            )
+    return measured, status
+
+
+def run_full_analysis_track(job, track_id):
+    settings = get_settings()
+    paths = {track_id: job["audio_paths"][track_id]}
+    (path,) = _resolve_semantic_paths(paths, settings)
+    root = settings.semantic_audio_root or settings.clap_audio_root or settings.essentia_audio_root
+    assert root is not None
+    revisions = json.loads(job["model"])
+    previous = job["results"].get(track_id, {})
+    checks = dict(previous.get("checks", {}))
+    measured = previous.get("track")
+    for backend_id, revision in revisions.items():
+        if checks.get(backend_id) == "complete":
+            continue
+        if revision is None:
+            checks[backend_id] = "unavailable"
+            continue
+        try:
+            if backend_id == "essentia":
+                track, status = measure_full_analysis_track(job, track_id, path, revision)
+                checks[backend_id] = status
+                if track is not None:
+                    measured = track.model_dump(mode="json")
+            else:
+                backend = get_semantic_registry().get(backend_id)
+                assert backend is not None
+                _cached_backend_embeddings(
+                    [path],
+                    root.resolve(),
+                    backend.capabilities(),
+                    backend,
+                    full_analysis_embedding_cache(),
+                    settings,
+                )
+                checks[backend_id] = "complete"
+        except (OSError, RuntimeError, TypeError, ValueError, sqlite3.Error):
+            checks[backend_id] = "failed"
+    status = "complete" if all(value == "complete" for value in checks.values()) else "partial"
+    return {"status": status, "checks": checks, "track": measured}
+
+
 def run_batch(job, ids):
+    if job["backend"] == "full":
+        return {key: run_full_analysis_track(job, key) for key in ids}
     paths = {key: job["audio_paths"][key] for key in ids}
     request = Request({"type": "http", "client": ("127.0.0.1", 0), "headers": []})
     settings = get_settings()
@@ -235,11 +352,12 @@ class JobStore:
                     self.save(job)
             elif job["status"] in ("interrupted", "cancelled", "failed", "partial"):
                 self.check_identity(job)
-                job["results"] = {
-                    k: v for k, v in job["results"].items() if v["status"] == "complete"
-                }
+                if job["backend"] != "full":
+                    job["results"] = {
+                        k: v for k, v in job["results"].items() if v["status"] == "complete"
+                    }
                 job["status"], job["error"] = "queued", ""
-                job["completed"] = len(job["results"])
+                job["completed"] = sum(v["status"] == "complete" for v in job["results"].values())
                 self.save(job)
                 self.executor.submit(self.work, key)
             return self.summary(job)
@@ -257,8 +375,12 @@ class JobStore:
         try:
             job = self.get(key)
             self.check_identity(job)
-            pending = [t["id"] for t in job["tracks"] if t["id"] not in job["results"]]
-            size = 1 if job["backend"] == "essentia" else 4 if job["backend"] == "local-mert" else 5
+            pending = [
+                t["id"]
+                for t in job["tracks"]
+                if job["results"].get(t["id"], {}).get("status") != "complete"
+            ]
+            size = {"full": 1, "essentia": 1, "local-mert": 4}.get(job["backend"], 5)
             for offset in range(0, len(pending), size):
                 while True:
                     with self.lock:
@@ -291,7 +413,7 @@ class JobStore:
                         job["results"][track_id] = results.get(
                             track_id, {"status": "failed", "error": "No result returned"}
                         )
-                    job["completed"] = len(job["results"])
+                    job["completed"] = job["total"] - len(pending) + offset + len(ids)
                     self.save(job)
             with self.lock:
                 job = self.get(key)

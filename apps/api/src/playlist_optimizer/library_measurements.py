@@ -19,15 +19,22 @@ def open_library_analysis(path: Path) -> sqlite3.Connection:
 
 
 def overlay_library_measurements(
-    db: sqlite3.Connection, library: str, audio_path: Path, relative: str, track: Track
+    db: sqlite3.Connection,
+    library: str,
+    audio_path: Path,
+    relative: str,
+    track: Track,
+    *,
+    revision: str | None = None,
 ) -> Track:
     try:
         stat = audio_path.stat()
         row = db.execute(
             """SELECT features, provenance FROM catalog_analysis
                WHERE library=? AND path=? AND backend='essentia'
-               AND status IN ('complete','partial') AND size=? AND mtime=?""",
-            (library, relative, stat.st_size, stat.st_mtime_ns),
+               AND status IN ('complete','partial') AND size=? AND mtime=?
+               AND (? IS NULL OR (revision=? AND status='complete'))""",
+            (library, relative, stat.st_size, stat.st_mtime_ns, revision, revision),
         ).fetchone()
         if row:
             return track.model_copy(
@@ -39,3 +46,29 @@ def overlay_library_measurements(
     except (OSError, sqlite3.Error, ValueError):
         pass
     return track
+
+
+def save_library_measurements(
+    db: sqlite3.Connection,
+    library: str,
+    relative: str,
+    revision: str,
+    fingerprint: list[int],
+    status: str,
+    track: Track,
+) -> None:
+    assert track.audio_features is not None and track.audio_feature_provenance is not None
+    with db:
+        db.execute(
+            "INSERT OR REPLACE INTO catalog_analysis "
+            "VALUES (?, ?, 'essentia', ?, ?, ?, ?, ?, ?, NULL)",
+            (
+                library,
+                relative,
+                revision,
+                *fingerprint,
+                status,
+                track.audio_features.model_dump_json(),
+                track.audio_feature_provenance.model_dump_json(),
+            ),
+        )

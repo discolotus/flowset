@@ -18,6 +18,9 @@ import type {
   LocalLibraryFolder,
 } from "../../lib/types";
 
+const folderBranchKey = (favoriteRoot: string | null, path: string) =>
+  JSON.stringify([favoriteRoot, path]);
+
 export function LibraryFolders({
   root,
   current,
@@ -40,7 +43,7 @@ export function LibraryFolders({
   const [nodes, setNodes] = useState<
     Record<string, LocalLibraryBrowseResponse>
   >({ "": root });
-  const [expanded, setExpanded] = useState(new Set([""]));
+  const [expanded, setExpanded] = useState(new Set([folderBranchKey(null, "")]));
   const [busy, setBusy] = useState(new Set<string>());
   const [favorites, setFavorites] = useState<FavoriteFolder[]>([]);
   const [query, setQuery] = useState("");
@@ -59,11 +62,12 @@ export function LibraryFolders({
       setFavorites([]);
     }
   }, [root.root_id]);
-  async function expand(folder: LocalLibraryFolder) {
-    if (expanded.has(folder.path)) {
+  async function expand(folder: LocalLibraryFolder, favoriteRoot: string | null) {
+    const key = folderBranchKey(favoriteRoot, folder.path);
+    if (expanded.has(key)) {
       setExpanded((old) => {
         const next = new Set(old);
-        next.delete(folder.path);
+        next.delete(key);
         return next;
       });
       return;
@@ -74,7 +78,7 @@ export function LibraryFolders({
         const result = await browseLocalLibrary(folder.path);
         setNodes((old) => ({ ...old, [folder.path]: result }));
       }
-      setExpanded((old) => new Set(old).add(folder.path));
+      setExpanded((old) => new Set(old).add(key));
     } catch (e) {
       onError(String(e));
     } finally {
@@ -101,9 +105,10 @@ export function LibraryFolders({
       onError("Favorites could not be saved in this browser.");
     }
   }
-  const row = (folder: LocalLibraryFolder, depth: number): React.ReactNode => {
-    const open = expanded.has(folder.path),
-      children = nodes[folder.path]?.folders;
+  const row = (folder: LocalLibraryFolder, depth: number, favoriteRoot: string | null): React.ReactNode => {
+    const open = expanded.has(folderBranchKey(favoriteRoot, folder.path));
+    const children = nodes[folder.path]?.folders;
+    const starred = favorites.some((f) => f.path === folder.path);
     return (
       <li key={folder.path}>
         <div
@@ -114,15 +119,15 @@ export function LibraryFolders({
             aria-label={`${open ? "Collapse" : "Expand"} ${folder.name}`}
             aria-expanded={open}
             disabled={busy.has(folder.path)}
-            onClick={() => void expand(folder)}
+            onClick={() => void expand(folder, favoriteRoot)}
             onKeyDown={(e) => {
               if (e.key === "ArrowRight" && !open) {
                 e.preventDefault();
-                void expand(folder);
+                void expand(folder, favoriteRoot);
               }
               if (e.key === "ArrowLeft" && open) {
                 e.preventDefault();
-                void expand(folder);
+                void expand(folder, favoriteRoot);
               }
             }}
           >
@@ -146,16 +151,12 @@ export function LibraryFolders({
           </button>
           <button
             className="folder-star"
-            aria-label={`Favorite ${folder.name}`}
-            aria-pressed={favorites.some((f) => f.path === folder.path)}
+            aria-label={`${favoriteRoot !== null && starred ? "Remove favorite" : "Favorite"} ${folder.name}`}
+            aria-pressed={starred}
             onClick={() => favorite(folder)}
           >
             <Star
-              weight={
-                favorites.some((f) => f.path === folder.path)
-                  ? "fill"
-                  : "regular"
-              }
+              weight={starred ? "fill" : "regular"}
             />
           </button>
         </div>
@@ -165,8 +166,8 @@ export function LibraryFolders({
         {open && children && (
           <ul>
             {children
-              .filter((f) => !query || searchScore(f.name, query) > 0)
-              .map((f) => row(f, depth + 1))}
+              .filter((f) => favoriteRoot !== null || !query || searchScore(f.name, query) > 0)
+              .map((f) => row(f, depth + 1, favoriteRoot))}
             {!children.length && (
               <li className="desk-muted folder-empty">No subfolders</li>
             )}
@@ -189,21 +190,13 @@ export function LibraryFolders({
         <Star /> Favorites
       </div>
       <div className="desk-favorites">
-        {favorites.map((folder) => (
-          <div key={folder.path}>
-            <button onClick={() => onOpen(folder)}>
-              <Folder />
-              {folder.name}
-            </button>
-            <button
-              aria-label={`Remove favorite ${folder.name}`}
-              onClick={() => favorite(folder)}
-            >
-              <Star weight="fill" />
-            </button>
-          </div>
-        ))}
-        {!favorites.length && (
+        {favorites.length ? (
+          <nav aria-label="Favorite music folders">
+            <ul className="desk-tree">
+              {favorites.map((folder) => row(folder, 0, folder.path))}
+            </ul>
+          </nav>
+        ) : (
           <p className="desk-muted">Star a folder to keep a shortcut here.</p>
         )}
       </div>
@@ -217,7 +210,7 @@ export function LibraryFolders({
       />
       <nav aria-label="Expandable music folders">
         <ul className="desk-tree">
-          {row({ path: "", name: root.root_name }, 0)}
+          {row({ path: "", name: root.root_name }, 0, null)}
         </ul>
       </nav>
       <div className="desk-side-title">

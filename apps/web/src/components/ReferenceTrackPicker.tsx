@@ -21,7 +21,7 @@ export function ReferenceTrackPicker({ tracks, audioPaths, value, onChange }: {
       .some((field) => field.toLocaleLowerCase().includes(query)));
   }, [search, tracks]);
 
-  return <fieldset className="grid gap-3">
+  return <fieldset className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
     <legend>Reference track</legend>
     <label className="text-xs text-mist/70">Search by title, artist, or album
       <input

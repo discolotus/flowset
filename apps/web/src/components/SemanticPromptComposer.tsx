@@ -34,7 +34,7 @@ export function SemanticPromptComposer({
     onChange(next);
   }
 
-  return <fieldset className="mt-5" aria-describedby={validationError ? "semantic-prompt-error" : "semantic-prompt-help"}>
+  return <fieldset className="mt-5 min-w-0" aria-describedby={validationError ? "semantic-prompt-error" : "semantic-prompt-help"}>
     <legend className="font-medium">Named prompts</legend>
     <div className="mt-2 flex flex-wrap justify-end gap-3">
       <div className="flex gap-2">

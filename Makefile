@@ -1,4 +1,4 @@
-.PHONY: setup setup-essentia setup-clap setup-muq-mulan setup-mert setup-essentia-models setup-clap-models setup-muq-mulan-models setup-mert-models setup-semantic-models dev test test-native test-api-runtime-smoke test-semantic-models-smoke test-audio-export-smoke test-mp3-export-smoke lint build desktop-sidecar desktop-build release-preview
+.PHONY: setup setup-dj-sets setup-essentia setup-clap setup-muq-mulan setup-mert setup-essentia-models setup-clap-models setup-muq-mulan-models setup-mert-models setup-semantic-models dev test test-native test-api-runtime-smoke test-semantic-models-smoke test-audio-export-smoke test-mp3-export-smoke lint build desktop-sidecar desktop-build release-preview
 
 setup:
 	npm install
@@ -6,6 +6,10 @@ setup:
 
 setup-essentia:
 	cd apps/api && UV_CACHE_DIR=.uv-cache uv sync --extra essentia
+
+setup-dj-sets:
+	cd apps/api && (test -x .venv-recognition/bin/python || UV_CACHE_DIR=.uv-cache uv venv --python 3.12 .venv-recognition)
+	cd apps/api && UV_CACHE_DIR=.uv-cache uv pip install --python .venv-recognition/bin/python shazamio==0.8.1
 
 setup-clap:
 	cd apps/api && UV_CACHE_DIR=.uv-cache uv sync --extra clap
