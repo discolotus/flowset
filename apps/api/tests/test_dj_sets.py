@@ -29,6 +29,16 @@ from playlist_optimizer.main import app
 URL = "https://www.youtube.com/live/ubF2KCtsxY4?is=example"
 
 
+@pytest.fixture(autouse=True)
+def fake_media_tools(monkeypatch):
+    # These tests use fake media or intercept subprocesses, including tool discovery.
+    tools = {"ffmpeg", "ffprobe", "yt-dlp"}
+    monkeypatch.setattr(
+        "playlist_optimizer.dj_set_service.executable",
+        lambda name: f"/fixture-tools/{name}" if name in tools else None,
+    )
+
+
 @pytest.mark.parametrize(
     "url", [URL, "https://youtu.be/ubF2KCtsxY4", "https://www.youtube.com/watch?v=ubF2KCtsxY4&t=50"]
 )
