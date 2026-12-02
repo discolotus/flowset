@@ -1374,6 +1374,7 @@ export default function App() {
     importLocalPlaylist({
       sourcePath: source.path,
       recursive: !("source_kind" in source),
+      analyzeInBackground: true,
     })
       .then((result) => {
         if (rootRevision !== libraryRootRevision.current) return;
@@ -1405,7 +1406,9 @@ export default function App() {
           ),
         );
         setAnalysisStatus(
-          result.cached_track_count > 0
+          result.background_tracks_queued
+            ? `${source.name} imported. ${result.background_tracks_queued} tracks queued for background analysis.`
+            : result.cached_track_count > 0
             ? `Restored ${result.cached_track_count} cached track ${
                 result.cached_track_count === 1 ? "analysis" : "analyses"
               } from ${cacheLocation}.`

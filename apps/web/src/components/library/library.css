@@ -785,3 +785,33 @@
 .library-desk {color-scheme:dark;scrollbar-color:#354039 #0c0f0d;}
 .desk-job-drawer {position:sticky;bottom:0;background:#111713;z-index:2;}
 .desk-ledger td,.desk-ledger th {padding-top:7px;padding-bottom:7px;}
+.desk-automatic {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.desk-automatic label {
+  align-items: center;
+  display: flex;
+  gap: 0.5rem;
+  min-height: 2.5rem;
+}
+
+.desk-automatic label input {
+  accent-color: var(--desk-acid, #b8de80);
+}
+
+.desk-automatic .secondary-button {
+  min-height: 44px;
+  padding: 0.4rem 0.75rem;
+}
+
+.desk-automatic-progress {
+  align-items: center;
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}

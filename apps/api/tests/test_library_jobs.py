@@ -4,10 +4,16 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from playlist_optimizer import library_jobs
+from playlist_optimizer.api.router import router
+from playlist_optimizer.config import Settings, get_settings
 from playlist_optimizer.library_jobs import FULL_ANALYSIS_BACKENDS, JobInput, JobStore
+from playlist_optimizer.local_library import LocalTrackMetadata
 from playlist_optimizer.models import AudioFeatures
+from playlist_optimizer.semantic_embedding_cache import semantic_library_id
 
 
 def payload(count=12):
@@ -113,6 +119,104 @@ def test_missing_result_is_partial_not_success(tmp_path):
         assert wait(store, key, {"partial"})["results"]["0"]["status"] == "failed"
     finally:
         store.executor.shutdown()
+
+
+def test_import_requests_queue_only_new_file_versions_and_store_preference(tmp_path, monkeypatch):
+    root = tmp_path / "music"
+    folder = root / "Imported"
+    folder.mkdir(parents=True)
+    audio = folder / "Fictional song.wav"
+    audio.write_bytes(b"one")
+    settings = Settings(essentia_audio_root=root, semantic_audio_root=root)
+    monkeypatch.setattr(library_jobs, "get_settings", lambda: settings)
+    monkeypatch.setattr(
+        "playlist_optimizer.local_library.read_local_track_metadata",
+        lambda path: LocalTrackMetadata(path.stem, "Fixture", "Fixture", 1000),
+    )
+    db = tmp_path / "jobs.db"
+    store = JobStore(
+        db, lambda job, ids: {key: {"status": "complete"} for key in ids},
+        library_jobs.identity, lambda _: "test-v1",
+    )
+    monkeypatch.setattr(library_jobs, "get_job_store", lambda: store)
+    app = FastAPI()
+    app.include_router(router)
+    app.include_router(library_jobs.router)
+    app.dependency_overrides[get_settings] = lambda: settings
+    client = TestClient(app)
+    route = "/api/v1/local-library/import"
+    preference = "/api/v1/library-jobs/automatic"
+    automatic = {"source_path": "Imported", "analyze_in_background": True}
+    try:
+        assert client.post(route, json={"source_path": "Imported"}).status_code == 200
+        assert store.list() == []
+        first = client.post(route, json=automatic).json()
+        assert first["background_tracks_queued"] == 1, first["warnings"]
+        key = first["background_job_ids"][0]
+        assert wait(store, key, {"complete"})["automatic"] is True
+        same = client.post(route, json=automatic).json()
+        assert same["background_job_ids"] == [key]
+        assert same["background_tracks_queued"] == 0
+        assert client.post(preference, json={"enabled": False}).json() == {"enabled": False}
+        audio.write_bytes(b"different audio content")
+        disabled = client.post(route, json=automatic).json()
+        assert disabled["background_job_ids"] == []
+        assert len(store.list()) == 1
+        queued = client.post(preference + "/queue", json={
+            "root_id": semantic_library_id(root)[:24],
+            "playlist": disabled["playlist"], "audio_paths": disabled["local_audio_paths"],
+        }).json()
+        assert queued["background_tracks_queued"] == 1
+        assert queued["background_job_ids"] != [key]
+        assert len(store.list()) == 2
+    finally:
+        store.executor.shutdown()
+        store.db.close()
+    reopened = JobStore(db, validator=identity, model_validator=lambda _: "test-v1")
+    try:
+        assert reopened.automatic_enabled() is False
+    finally:
+        reopened.executor.shutdown()
+        reopened.db.close()
+
+
+def test_recovery_restarts_automatic_jobs_without_repeating_completed_tracks(tmp_path, monkeypatch):
+    path = tmp_path / "jobs.db"
+    library = semantic_library_id(tmp_path)
+
+    def fingerprint(job):
+        return library, identity(job)[1]
+
+    before = JobStore(path, validator=fingerprint, model_validator=lambda _: "test-v1")
+    before.save(dict(
+        payload(2), id="recovered", automatic=True, backend="full", labels=[],
+        status="running", root_id=library, total=2, model="test-v1",
+        fingerprints={"0": [1, 2], "1": [1, 2]},
+        results={"0": {"status": "complete"}}, completed=1,
+    ))
+    before.executor.shutdown()
+    before.db.close()
+    calls = []
+
+    def measure(job, ids):
+        calls.extend(ids)
+        return {key: {"status": "complete"} for key in ids}
+
+    recovered = JobStore(path, measure, fingerprint, lambda _: "test-v1")
+    monkeypatch.setenv("FLOWSET_JOBS_PATH", str(path))
+    monkeypatch.setattr(library_jobs, "get_job_store", lambda: recovered)
+    try:
+        assert recovered.get("recovered")["status"] == "interrupted"
+        other = tmp_path / "other"
+        other.mkdir()
+        library_jobs.resume_automatic_jobs(other)
+        assert recovered.get("recovered")["status"] == "interrupted"
+        library_jobs.resume_automatic_jobs(tmp_path)
+        assert wait(recovered, "recovered", {"complete"})["completed"] == 2
+        assert calls == ["1"]
+    finally:
+        recovered.executor.shutdown()
+        recovered.db.close()
 
 
 def test_full_analysis_accepts_audio_without_a_prompt_and_retries_only_missing_checks(

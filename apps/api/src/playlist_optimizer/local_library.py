@@ -334,12 +334,14 @@ class LocalPlaylistImporter:
         *,
         music_root: Path,
         metadata_reader: MetadataReader | None = None,
+        analysis_database: Path | None = None,
     ) -> None:
         self._music_root = music_root.resolve()
         self._metadata_reader = metadata_reader or read_local_track_metadata
         if not self._music_root.is_dir():
             raise ValueError("The configured local music root does not exist or is not a directory")
         self._analysis_cache = AnalysisCacheStore(music_root=self._music_root)
+        self._analysis_database = analysis_database
 
     def import_playlist(self, request: LocalPlaylistImportRequest) -> LocalPlaylistImportResponse:
         source = self._resolve_source(request.source_path)
@@ -428,12 +430,25 @@ class LocalPlaylistImporter:
             local_audio_paths=local_audio_paths,
         )
         warnings.extend(cache_result.warnings)
+        measured_tracks = cache_result.tracks
+        if self._analysis_database is not None and self._analysis_database.is_file():
+            library = semantic_library_id(self._music_root)
+            with suppress(sqlite3.Error), closing(sqlite3.connect(
+                f"{self._analysis_database.resolve().as_uri()}?mode=ro", uri=True
+            )) as db:
+                measured_tracks = [
+                    overlay_library_measurements(
+                        db, library, self._music_root / local_audio_paths[track.id],
+                        local_audio_paths[track.id], track,
+                    )
+                    for track in measured_tracks
+                ]
         return LocalPlaylistImportResponse(
             source_kind=source_kind,
             playlist=InputPlaylist(
                 id=_stable_id("local-playlist", playlist_identity),
                 name=playlist_name,
-                tracks=cache_result.tracks,
+                tracks=measured_tracks,
             ),
             local_audio_paths=local_audio_paths,
             analysis_cache_directory=analysis_cache_directory,

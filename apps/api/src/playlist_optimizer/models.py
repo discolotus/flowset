@@ -254,6 +254,7 @@ class LocalPlaylistImportRequest(BaseModel):
     source_path: str = Field(min_length=1)
     name: str | None = Field(default=None, min_length=1, max_length=100)
     recursive: bool = False
+    analyze_in_background: bool = False
 
 
 class LocalImportProblem(BaseModel):
@@ -269,6 +270,8 @@ class LocalPlaylistImportResponse(BaseModel):
     cached_track_count: int = Field(default=0, ge=0)
     skipped_files: list[LocalImportProblem] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    background_job_ids: list[str] = Field(default_factory=list)
+    background_tracks_queued: int = 0
 
 
 class LocalLibraryFolder(BaseModel):

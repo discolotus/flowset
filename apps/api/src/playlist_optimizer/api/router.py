@@ -779,6 +779,9 @@ def select_local_library_root(
     os.environ["ESSENTIA_AUDIO_ROOT"] = str(selected_root)
     get_settings.cache_clear()
     get_audio_feature_provider_registry.cache_clear()
+    from playlist_optimizer.library_jobs import resume_automatic_jobs
+
+    resume_automatic_jobs(selected_root)
     try:
         return LocalLibraryBrowser(music_root=selected_root).browse()
     except ValueError as exc:
@@ -799,9 +802,26 @@ def import_local_playlist(
             detail="ESSENTIA_AUDIO_ROOT must point to an available local music directory.",
         )
     try:
-        return LocalPlaylistImporter(music_root=music_root).import_playlist(payload)
+        imported = LocalPlaylistImporter(
+            music_root=music_root, analysis_database=settings.flowset_library_analysis_db
+        ).import_playlist(payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if payload.analyze_in_background:
+        from playlist_optimizer.library_jobs import enqueue_playlist_import
+
+        try:
+            job_ids, queued = enqueue_playlist_import(
+                imported.playlist, imported.local_audio_paths, music_root
+            )
+            imported.background_job_ids = job_ids
+            imported.background_tracks_queued = queued
+        except (HTTPException, OSError, ValueError, sqlite3.Error):
+            imported.warnings.append(
+                "Tracks were imported, but background analysis could not be queued. "
+                "Use Analyze loaded tracks in Library to retry."
+            )
+    return imported
 
 
 @router.get("/local-library/folders", response_model=LocalLibraryBrowseResponse)

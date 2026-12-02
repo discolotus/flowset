@@ -475,6 +475,7 @@ describe("App behavior", () => {
     await waitFor(() => expect(localPlaylistImportRequests).toEqual([{
       source_path: "Playlists/2026/August/Main Set.m3u8",
       recursive: false,
+      analyze_in_background: true,
     }]));
 
     const importedSources = await screen.findAllByRole("checkbox", { name: /Main Set/ });

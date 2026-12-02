@@ -28,6 +28,7 @@ _READ_ROUTES = frozenset(
         "/api/v1/semantic/backends",
         "/api/v1/semantic/capabilities",
         "/api/v1/library-jobs",
+        "/api/v1/library-jobs/automatic",
         "/api/v1/saved-playlists",
     }
 )
@@ -41,6 +42,8 @@ _POST_ROUTES = frozenset(
         "/api/v1/semantic/rank",
         "/api/v1/semantic/reference-rank",
         "/api/v1/library-jobs",
+        "/api/v1/library-jobs/automatic",
+        "/api/v1/library-jobs/automatic/queue",
         "/api/v1/saved-playlists",
     }
 )

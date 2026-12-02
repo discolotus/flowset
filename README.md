@@ -321,6 +321,12 @@ inspect and preview tracks, rename or delete a playlist, or open a copy in **Fin
 Save a curated output explicitly from its preview. The Tailnet service stores these lists in its
 configured external state directory so browsers on the private site share them.
 
+New imports are queued for background analysis by default. The queue measures the local audio and
+warms available model caches while you browse. See **Jobs & results** for progress, or use
+**Analyze loaded tracks** for previously imported folders. Turn off **Analyze new imports
+automatically** to skip queueing future imports. Interrupted automatic jobs resume when the app
+restarts with the same music source available.
+
 The frontend defaults to a local-source workspace when `ESSENTIA_AUDIO_ROOT` is available. It
 offers two read-only sourcing methods. Folder playlists expose the chosen library's immediate
 subfolders as importable crates. Playlist-file discovery searches the chosen parent and every

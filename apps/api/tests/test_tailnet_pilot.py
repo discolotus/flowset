@@ -78,6 +78,17 @@ def test_saved_playlist_mutations_require_owner_and_same_origin(tmp_path):
         assert outside.status_code == 404
 
 
+def test_background_analysis_controls_stay_behind_tailnet_identity_and_origin(tmp_path):
+    client = pilot_client(tmp_path)
+    endpoint = "/api/v1/library-jobs/automatic"
+    assert client.get(endpoint, headers=_OWNER_HEADER).status_code == 200
+    assert client.post(endpoint, headers=_OWNER_HEADER).status_code == 403
+    assert client.post(endpoint + "/queue", headers={"Origin": _ORIGIN}).status_code == 403
+    auth = {**_OWNER_HEADER, "Origin": _ORIGIN}
+    assert client.post(endpoint, headers=auth).status_code == 200
+    assert client.post(endpoint + "/queue", headers=auth).status_code == 200
+
+
 def test_static_web_server_stays_behind_auth_and_falls_back(monkeypatch, tmp_path):
     requests: list[httpx.Request] = []
     online = True
