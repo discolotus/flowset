@@ -1,5 +1,5 @@
 import { request } from "./api";
-import type { Track, SemanticScore } from "./types";
+import type { LocalPlaylistImportResponse, Track, SemanticScore } from "./types";
 export interface LibraryJob {
   id: string;
   name: string;
@@ -10,6 +10,7 @@ export interface LibraryJob {
   completed: number;
   error?: string;
   stale?: boolean;
+  automatic?: boolean;
   root_id: string;
   labels: string[];
   model: string;
@@ -36,6 +37,15 @@ const json = (body: unknown) => ({
 });
 export const listLibraryJobs = () =>
   request<LibraryJob[]>("/api/v1/library-jobs");
+export const getImportAnalysisPreference = () =>
+  request<{ enabled: boolean }>("/api/v1/library-jobs/automatic");
+export const setImportAnalysisPreference = (enabled: boolean) =>
+  request<{ enabled: boolean }>("/api/v1/library-jobs/automatic", json({ enabled }));
+export const queueImportedTracks = (rootId: string, source: LocalPlaylistImportResponse) =>
+  request<{ background_job_ids: string[]; background_tracks_queued: number }>(
+    "/api/v1/library-jobs/automatic/queue",
+    json({ root_id: rootId, playlist: source.playlist, audio_paths: source.local_audio_paths }),
+  );
 export const readLibraryJob = (id: string) =>
   request<LibraryJob>(`/api/v1/library-jobs/${encodeURIComponent(id)}`);
 export const createLibraryJob = (input: JobInput) =>

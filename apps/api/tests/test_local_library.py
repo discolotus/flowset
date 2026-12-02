@@ -91,8 +91,13 @@ def test_catalog_loads_external_measurements_only_for_matching_file_version(
 
     assert catalog_track()["audio_features"]["tempo"] == 125
     assert catalog_track()["audio_feature_provenance"]["provider"] == "essentia"
+    importer = LocalPlaylistImporter(music_root=library, analysis_database=db_path)
+    request = LocalPlaylistImportRequest(source_path=".")
+    features = importer.import_playlist(request).playlist.tracks[0].audio_features
+    assert features is not None and features.tempo == 125
     audio.write_bytes(b"changed")
     assert catalog_track()["audio_features"] is None
+    assert importer.import_playlist(request).playlist.tracks[0].audio_features is None
 
 
 def _dff_chunk(chunk_id: bytes, data: bytes) -> bytes:

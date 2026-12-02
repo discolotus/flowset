@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.0-preview.20] - 2026-12-01
+
+- Automatically queue audio analysis for new Library imports. Reuse existing jobs for unchanged
+  files, show measurements as they become available, and resume interrupted background jobs.
+- Add controls to queue previously loaded tracks and turn off automatic analysis for future imports.
+
 ## [0.2.0-preview.19] - 2026-12-01
 
 - Save selected tracks directly from Library, manage them under My playlists, and keep curation drafts and exports as separate actions.

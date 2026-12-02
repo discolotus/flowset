@@ -23,6 +23,9 @@ import {
   listLibraryJobs,
   readLibraryJob,
   controlLibraryJob,
+  getImportAnalysisPreference,
+  setImportAnalysisPreference,
+  queueImportedTracks,
   rankedJobIds,
   combineJobIds,
   type LibraryJob,
@@ -52,6 +55,8 @@ const numeric = (value: number | null | undefined, digits = 2) =>
   value == null ? "—" : value.toFixed(digits);
 const active = (j: LibraryJob) =>
   ["queued", "running", "stopping"].includes(j.status);
+const queuedAnalysisMessage = (count: number) =>
+  `${count} ${count === 1 ? "track" : "tracks"} queued for background analysis.`;
 function scoreKeys(job: LibraryJob | null) {
   return [
     ...new Map(
@@ -89,9 +94,26 @@ export function LibraryDesk({
   const [imports, setImports] = useState<
     Record<string, LocalPlaylistImportResponse>
   >({});
+  const [automaticEnabled, setAutomaticEnabled] = useState<boolean | null>(null);
+  const [updatingAutomatic, setUpdatingAutomatic] = useState(false);
+  const [queueingLoaded, setQueueingLoaded] = useState(false);
+  const [automaticMessage, setAutomaticMessage] = useState("");
+  const [backgroundMeasurements, setBackgroundMeasurements] = useState<Record<string, {
+    path: string; track: Track; jobId: string; jobCreatedAt: string;
+  }>>({});
+  const appliedBackgroundProgress = useRef(new Map<string, number>());
+  const effectiveImports = useMemo(() => Object.fromEntries(Object.entries(imports).map(([path, source]) => [path, {
+    ...source,
+    playlist: { ...source.playlist, tracks: source.playlist.tracks.map((track) => {
+      const result = backgroundMeasurements[track.id];
+      return result && result.path === source.local_audio_paths[track.id] && source.background_job_ids?.includes(result.jobId)
+        ? { ...track, audio_features: result.track.audio_features, audio_feature_provenance: result.track.audio_feature_provenance }
+        : track;
+    }) },
+  }])), [imports, backgroundMeasurements]);
   useEffect(() => {
-    onLoadedTracksChange?.(Object.values(imports).flatMap(({ playlist }) => playlist.tracks));
-  }, [imports, onLoadedTracksChange]);
+    onLoadedTracksChange?.(Object.values(effectiveImports).flatMap(({ playlist }) => playlist.tracks));
+  }, [effectiveImports, onLoadedTracksChange]);
   const [folderSelection, setFolderSelection] = useState(new Set<string>());
   const [current, setCurrent] = useState<string | null>(null);
   const [location, setLocation] = useState<LocalLibraryBrowseResponse | null>(
@@ -117,6 +139,10 @@ export function LibraryDesk({
   );
   const [reference, setReference] = useState("");
   const [jobs, setJobs] = useState<LibraryJob[]>([]);
+  const trackedBackgroundJobs = useMemo(() => new Set(
+    Object.values(imports).flatMap((source) => source.background_job_ids ?? []),
+  ), [imports]);
+  const activeBackgroundJobs = jobs.filter((job) => job.automatic && root?.root_id === job.root_id.slice(0, 24) && active(job));
   const [left, setLeft] = useState<LibraryJob | null>(null),
     [right, setRight] = useState<LibraryJob | null>(null);
   const [leftKey, setLeftKey] = useState(""),
@@ -158,10 +184,42 @@ export function LibraryDesk({
     void getSemanticCapabilities()
       .then(setCapabilities)
       .catch(() => {});
+    void getImportAnalysisPreference().then(({ enabled }) => {
+      if (!cancelled) setAutomaticEnabled(enabled);
+    }).catch(() => {});
     return () => {
       cancelled = true;
     };
   }, []);
+  useEffect(() => {
+    for (const job of jobs) {
+      if (!job.automatic || job.root_id.slice(0, 24) !== root?.root_id ||
+          !trackedBackgroundJobs.has(job.id) || !job.completed ||
+          job.completed === appliedBackgroundProgress.current.get(job.id)) continue;
+      appliedBackgroundProgress.current.set(job.id, job.completed);
+      void readLibraryJob(job.id).then((details) => {
+        if (details.stale || appliedBackgroundProgress.current.get(job.id) !== job.completed) return;
+        const measured = Object.entries(details.results ?? {}).flatMap(([id, result]) => {
+          const path = details.audio_paths?.[id];
+          return result.track?.audio_features && path ? [{ id, path, track: result.track }] : [];
+        });
+        if (!measured.length) return;
+        setBackgroundMeasurements((current) => {
+          const next = { ...current };
+          for (const { id, path, track } of measured) {
+            if (!next[id] || next[id].jobCreatedAt <= job.created_at) {
+              next[id] = { path, track, jobId: job.id, jobCreatedAt: job.created_at };
+            }
+          }
+          return next;
+        });
+      }).catch(() => {
+        if (appliedBackgroundProgress.current.get(job.id) === job.completed) {
+          appliedBackgroundProgress.current.delete(job.id);
+        }
+      });
+    }
+  }, [jobs, trackedBackgroundJobs, root?.root_id]);
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -214,13 +272,16 @@ export function LibraryDesk({
       }
       const value =
         (!refresh && imports[folder.path]) ||
-        (await importLocalPlaylist({ sourcePath: folder.path }));
+        (await importLocalPlaylist({ sourcePath: folder.path, analyzeInBackground: true }));
       if (rev !== requestRevision.current) return;
       const next = { ...imports, [folder.path]: value };
       setImports(next);
       persist(next);
       setFolderSelection((old) => new Set(old).add(folder.path));
       setSelected(new Set(value.playlist.tracks.map((t) => t.id)));
+      if (value.background_tracks_queued) {
+        setAutomaticMessage(queuedAnalysisMessage(value.background_tracks_queued));
+      }
       if (value.warnings.length) setError(value.warnings.join(" "));
     } catch (e) {
       setError(String(e));
@@ -241,7 +302,7 @@ export function LibraryDesk({
         if (!next[f.path])
           next = {
             ...next,
-            [f.path]: await importLocalPlaylist({ sourcePath: f.path }),
+            [f.path]: await importLocalPlaylist({ sourcePath: f.path, analyzeInBackground: true }),
           };
         loaded.add(f.path);
         setImports(next);
@@ -284,7 +345,7 @@ export function LibraryDesk({
   );
   const pool = useMemo(() => {
     const map = new Map<string, Track>();
-    Object.entries(imports)
+    Object.entries(effectiveImports)
       .filter(([path]) =>
         current === null ? folderSelection.has(path) : path === current,
       )
@@ -292,7 +353,7 @@ export function LibraryDesk({
         value.playlist.tracks.forEach((t) => map.set(t.id, t)),
       );
     return [...map.values()];
-  }, [imports, folderSelection, current]);
+  }, [effectiveImports, folderSelection, current]);
   const candidates = useMemo(() => {
     if (view !== "results" || !left) return pool;
     let ids =
@@ -482,6 +543,42 @@ export function LibraryDesk({
       setError(String(e));
     }
   }
+  async function changeAutomaticPreference(enabled: boolean) {
+    setUpdatingAutomatic(true);
+    try {
+      setAutomaticEnabled((await setImportAnalysisPreference(enabled)).enabled);
+    } catch {
+      setError("Could not change background analysis. Try again.");
+    } finally {
+      setUpdatingAutomatic(false);
+    }
+  }
+  async function analyzeLoadedTracks() {
+    if (!root?.root_id || importBusy.current) return;
+    importBusy.current = true;
+    setQueueingLoaded(true);
+    setAutomaticMessage("");
+    setError("");
+    let queued = 0;
+    const next = { ...imports };
+    try {
+      for (const [path, source] of Object.entries(imports)) {
+        const result = await queueImportedTracks(root.root_id, source);
+        queued += result.background_tracks_queued;
+        next[path] = { ...source, background_job_ids: result.background_job_ids };
+      }
+      setAutomaticMessage(queued
+        ? queuedAnalysisMessage(queued)
+        : "These tracks already have a background job. Check Jobs & results for progress.");
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Could not queue loaded tracks.");
+    } finally {
+      setImports(next);
+      persist(next);
+      importBusy.current = false;
+      setQueueingLoaded(false);
+    }
+  }
   async function useSelection(action: "save" | "curate") {
     if (!selection.length || selectionAction || loading) return;
     if (view === "results" && (left?.stale || (combining && right?.stale))) {
@@ -658,6 +755,20 @@ export function LibraryDesk({
             </button>
           </div>
         </header>
+        {automaticEnabled !== null && <section className="desk-notice desk-automatic" aria-label="Background analysis">
+          <div>
+            <label><input type="checkbox" checked={automaticEnabled} disabled={updatingAutomatic}
+              onChange={(event) => void changeAutomaticPreference(event.target.checked)} /> Analyze new imports automatically</label>
+            <p className="desk-muted">Uses local audio and continues while you browse. This setting applies to future imports.</p>
+          </div>
+          <button type="button" className="secondary-button" disabled={queueingLoaded || Boolean(loading) || !loaded.length}
+            onClick={() => void analyzeLoadedTracks()}>{queueingLoaded ? "Queuing loaded tracks…" : "Analyze loaded tracks"}</button>
+          {activeBackgroundJobs.length > 0 && <p aria-live="polite" className="desk-automatic-progress">
+            {activeBackgroundJobs.reduce((count, job) => count + job.completed, 0)} of {activeBackgroundJobs.reduce((count, job) => count + job.total, 0)} tracks processed in active background jobs.
+            <button type="button" className="secondary-button" onClick={() => setView("results")}>See background jobs</button>
+          </p>}
+          {automaticMessage && <p role="status" className="desk-automatic-progress">{automaticMessage}</p>}
+        </section>}
         {error && (
           <div role="alert" className="desk-notice">
             {error}
@@ -689,7 +800,7 @@ export function LibraryDesk({
                         </time>
                       )}
                     </td>
-                    <td>{names[job.backend]}</td>
+                    <td>{job.automatic ? "Background analysis" : names[job.backend]}</td>
                     <td>
                       {job.completed}/{job.total}
                     </td>
@@ -730,8 +841,7 @@ export function LibraryDesk({
             </table>
             {!jobs.length && (
               <p className="desk-empty">
-                Select music in Library, then start an analysis. Each job keeps
-                its own results here.
+                Import music to start background analysis, or select tracks in Library and start a job manually.
               </p>
             )}
           </section>

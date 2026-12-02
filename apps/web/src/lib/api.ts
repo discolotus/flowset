@@ -197,6 +197,7 @@ export function selectLocalLibraryRoot(path: string): Promise<LocalLibraryBrowse
 export function importLocalPlaylist(input: {
   sourcePath: string;
   recursive?: boolean;
+  analyzeInBackground?: boolean;
 }): Promise<LocalPlaylistImportResponse> {
   return request<LocalPlaylistImportResponse>("/api/v1/local-library/import", {
     method: "POST",
@@ -204,6 +205,7 @@ export function importLocalPlaylist(input: {
     body: JSON.stringify({
       source_path: input.sourcePath,
       recursive: input.recursive ?? true,
+      ...(input.analyzeInBackground && { analyze_in_background: true }),
     }),
   });
 }

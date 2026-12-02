@@ -321,6 +321,8 @@ export interface LocalPlaylistImportResponse {
   cached_track_count: number;
   skipped_files: Array<{ path: string; reason: string }>;
   warnings: string[];
+  background_job_ids?: string[];
+  background_tracks_queued?: number;
 }
 
 export interface SpotifyConnectionStatus {

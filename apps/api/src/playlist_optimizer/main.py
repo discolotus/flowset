@@ -1,4 +1,7 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 
 from playlist_optimizer import __version__
@@ -7,14 +10,23 @@ from playlist_optimizer.api.router import router
 from playlist_optimizer.api.saved_playlists import router as saved_playlists_router
 from playlist_optimizer.api.spotify_router import router as spotify_router
 from playlist_optimizer.config import get_settings
+from playlist_optimizer.library_jobs import resume_automatic_jobs
 from playlist_optimizer.library_jobs import router as jobs_router
 
 settings = get_settings()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    await run_in_threadpool(resume_automatic_jobs, get_settings().essentia_audio_root)
+    yield
+
 
 app = FastAPI(
     title="Flowset API",
     summary="Provider-neutral playlist analysis and optimization service.",
     version=__version__,
+    lifespan=lifespan,
 )
 app.add_middleware(
     CORSMiddleware,
