@@ -483,7 +483,7 @@ export function LibraryDesk({
     }
   }
   async function useSelection(action: "save" | "curate") {
-    if (!selection.length || selectionAction) return;
+    if (!selection.length || selectionAction || loading) return;
     if (view === "results" && (left?.stale || (combining && right?.stale))) {
       setError("Run a new analysis before using tracks from changed sources.");
       return;
@@ -507,7 +507,10 @@ export function LibraryDesk({
         onCurate(selection, selectedPaths, name);
       } else {
         if (!root?.root_id) throw new Error("Reopen your music source before creating this playlist.");
-        setSavedSelection(await onCreatePlaylist(root.root_id, name, selection, selectedPaths));
+        const visibleSelection = rows.filter(({ id }) => selected.has(id));
+        const visibleIds = new Set(visibleSelection.map(({ id }) => id));
+        const orderedSelection = [...visibleSelection, ...selection.filter(({ id }) => !visibleIds.has(id))];
+        setSavedSelection(await onCreatePlaylist(root.root_id, name, orderedSelection, selectedPaths));
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -910,13 +913,13 @@ export function LibraryDesk({
               </button>
             )}
             <button
-              disabled={resultLoading || Boolean(selectionAction) || !selection.length || selection.some(({ id }) => !paths[id])}
+              disabled={resultLoading || Boolean(loading || selectionAction) || !selection.length || selection.some(({ id }) => !paths[id])}
               onClick={() => void useSelection("save")}
             >
               {selectionAction === "save" ? "Saving playlist…" : "Create playlist"}
             </button>
             <button
-              disabled={resultLoading || Boolean(selectionAction) || !selection.length}
+              disabled={resultLoading || Boolean(loading || selectionAction) || !selection.length}
               onClick={() => void useSelection("curate")}
             >
               Curate selection

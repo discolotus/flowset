@@ -84,7 +84,8 @@ it("selects all 125 tracks beyond the visible page, narrows with fuzzy search, a
   await user.click(screen.getByRole("button", { name: "Next track page" }));
   expect(screen.getByText("2 / 3")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Create playlist" }));
-  expect(save).toHaveBeenCalledWith("test", expect.any(String), tracks, expect.objectContaining({ "124": "124.mp3" }));
+  const visibleOrder = [...tracks].sort((left, right) => left.name.localeCompare(right.name));
+  expect(save).toHaveBeenCalledWith("test", expect.any(String), visibleOrder, expect.objectContaining({ "124": "124.mp3" }));
   expect(draft).not.toHaveBeenCalled();
   await user.click(await screen.findByRole("button", { name: "View playlist" }));
   expect(view).toHaveBeenCalledWith("saved");
